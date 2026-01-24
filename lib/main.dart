@@ -1,17 +1,27 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'dart:convert'; // <-- JSON hatasını bu çözer
 import 'package:shared_preferences/shared_preferences.dart'; // <-- SharedPreferences hatasını bu çözer
+import 'package:image_picker/image_picker.dart';
+import 'dart:io';
+import 'statistics_page.dart';
+import 'services/export_service.dart';
+import 'debt_page.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   
   // 1. Veritabanını Başlat (Burası eksikti)
   await Hive.initFlutter();
-  await Hive.openBox('transactions'); 
+  await Hive.openBox('transactions');
+  await Hive.openBox('budgets'); // Bütçe limitleri için
+  await Hive.openBox('debts'); // Borç ve alacaklar için
+  await Hive.openBox('settings'); // Ayarlar için
+  await Hive.openBox('accounts'); // Hesaplar için 
   
   // 2. Tarih Formatını Başlat (Kırmızı hatayı çözen kısım)
   await initializeDateFormatting('tr_TR', null);
@@ -19,29 +29,248 @@ void main() async {
   runApp(const FinansApp());
 }
 
-class FinansApp extends StatelessWidget {
+// Static color constants for backward compatibility
+class FinansAppColors {
+  static const Color primaryIndigo = Color(0xFF1A237E);
+  static const Color primaryIndigoLight = Color(0xFF283593);
+  static const Color backgroundGray = Color(0xFFF5F7FA);
+  static const Color textDark = Color(0xFF1A1A1A);
+  static const Color textGray = Color(0xFF6B7280);
+}
+
+// Theme Manager
+class ThemeManager extends ChangeNotifier {
+  static final ThemeManager _instance = ThemeManager._internal();
+  factory ThemeManager() => _instance;
+  ThemeManager._internal();
+
+  bool _isDarkMode = false;
+  late Box _settingsBox;
+
+  bool get isDarkMode => _isDarkMode;
+
+  Future<void> init() async {
+    _settingsBox = Hive.box('settings');
+    _isDarkMode = _settingsBox.get('isDarkMode', defaultValue: false) as bool;
+    notifyListeners();
+  }
+
+  Future<void> toggleTheme() async {
+    _isDarkMode = !_isDarkMode;
+    await _settingsBox.put('isDarkMode', _isDarkMode);
+    notifyListeners();
+  }
+
+  void setTheme(bool isDark) {
+    _isDarkMode = isDark;
+    _settingsBox.put('isDarkMode', _isDarkMode);
+    notifyListeners();
+  }
+}
+
+class FinansApp extends StatefulWidget {
   const FinansApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Kişisel Finans',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        primarySwatch: Colors.teal,
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.teal,
-          brightness: Brightness.light,
-        ),
-        cardTheme: CardThemeData(
-          elevation: 2,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-        ),
+  State<FinansApp> createState() => _FinansAppState();
+}
+
+class _FinansAppState extends State<FinansApp> {
+  final _themeManager = ThemeManager();
+
+  @override
+  void initState() {
+    super.initState();
+    _themeManager.init();
+  }
+
+  // Dark Theme Colors
+  static const Color darkBackground = Color(0xFF121212);
+  static const Color darkSurface = Color(0xFF1E1E1E);
+  static const Color darkPrimaryIndigo = Color(0xFF5C6BC0); // Lighter indigo for dark mode
+  static const Color darkTextLight = Color(0xFFE0E0E0);
+  static const Color darkTextGray = Color(0xFFB0B0B0);
+
+  ThemeData get lightTheme => ThemeData(
+    primaryColor: FinansAppColors.primaryIndigo,
+    scaffoldBackgroundColor: FinansAppColors.backgroundGray,
+    useMaterial3: true,
+    brightness: Brightness.light,
+    colorScheme: ColorScheme.light(
+      primary: FinansAppColors.primaryIndigo,
+      secondary: FinansAppColors.primaryIndigoLight,
+      surface: Colors.white,
+      background: FinansAppColors.backgroundGray,
+      onPrimary: Colors.white,
+      onSecondary: Colors.white,
+      onSurface: FinansAppColors.textDark,
+      onBackground: FinansAppColors.textDark,
+    ),
+    cardTheme: CardThemeData(
+      color: Colors.white,
+      elevation: 0,
+      shadowColor: Colors.black.withOpacity(0.08),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
       ),
-      home: const AnaSayfa(),
+    ),
+    textTheme: const TextTheme(
+      displayLarge: const TextStyle(
+        fontSize: 34,
+        fontWeight: FontWeight.bold,
+        color: FinansAppColors.textDark,
+        letterSpacing: -0.5,
+      ),
+      displayMedium: const TextStyle(
+        fontSize: 28,
+        fontWeight: FontWeight.bold,
+        color: FinansAppColors.textDark,
+        letterSpacing: -0.5,
+      ),
+      displaySmall: const TextStyle(
+        fontSize: 22,
+        fontWeight: FontWeight.bold,
+        color: FinansAppColors.textDark,
+        letterSpacing: -0.3,
+      ),
+      headlineMedium: const TextStyle(
+        fontSize: 20,
+        fontWeight: FontWeight.w600,
+        color: FinansAppColors.textDark,
+        letterSpacing: -0.3,
+      ),
+      titleLarge: const TextStyle(
+        fontSize: 18,
+        fontWeight: FontWeight.w600,
+        color: FinansAppColors.textDark,
+      ),
+      bodyLarge: const TextStyle(
+        fontSize: 16,
+        fontWeight: FontWeight.normal,
+        color: FinansAppColors.textDark,
+      ),
+      bodyMedium: const TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.normal,
+        color: FinansAppColors.textGray,
+      ),
+    ),
+    appBarTheme: const AppBarTheme(
+      backgroundColor: Colors.white,
+      elevation: 0,
+      centerTitle: true,
+      iconTheme: IconThemeData(color: FinansAppColors.textDark),
+      titleTextStyle: TextStyle(
+        fontSize: 20,
+        fontWeight: FontWeight.bold,
+        color: FinansAppColors.textDark,
+        letterSpacing: -0.3,
+      ),
+    ),
+  );
+
+  ThemeData get darkTheme => ThemeData(
+    primaryColor: darkPrimaryIndigo,
+    scaffoldBackgroundColor: darkBackground,
+    useMaterial3: true,
+    brightness: Brightness.dark,
+    colorScheme: ColorScheme.dark(
+      primary: darkPrimaryIndigo,
+      secondary: const Color(0xFF7986CB),
+      surface: darkSurface,
+      background: darkBackground,
+      onPrimary: Colors.white,
+      onSecondary: Colors.white,
+      onSurface: darkTextLight,
+      onBackground: darkTextLight,
+    ),
+    cardTheme: CardThemeData(
+      color: darkSurface,
+      elevation: 0,
+      shadowColor: Colors.black.withOpacity(0.3),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+      ),
+    ),
+    textTheme: TextTheme(
+      displayLarge: TextStyle(
+        fontSize: 34,
+        fontWeight: FontWeight.bold,
+        color: darkTextLight,
+        letterSpacing: -0.5,
+      ),
+      displayMedium: TextStyle(
+        fontSize: 28,
+        fontWeight: FontWeight.bold,
+        color: darkTextLight,
+        letterSpacing: -0.5,
+      ),
+      displaySmall: TextStyle(
+        fontSize: 22,
+        fontWeight: FontWeight.bold,
+        color: darkTextLight,
+        letterSpacing: -0.3,
+      ),
+      headlineMedium: TextStyle(
+        fontSize: 20,
+        fontWeight: FontWeight.w600,
+        color: darkTextLight,
+        letterSpacing: -0.3,
+      ),
+      titleLarge: TextStyle(
+        fontSize: 18,
+        fontWeight: FontWeight.w600,
+        color: darkTextLight,
+      ),
+      bodyLarge: TextStyle(
+        fontSize: 16,
+        fontWeight: FontWeight.normal,
+        color: darkTextLight,
+      ),
+      bodyMedium: TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.normal,
+        color: darkTextGray,
+      ),
+    ),
+    appBarTheme: AppBarTheme(
+      backgroundColor: darkSurface,
+      elevation: 0,
+      centerTitle: true,
+      iconTheme: const IconThemeData(color: darkTextLight),
+      titleTextStyle: const TextStyle(
+        fontSize: 20,
+        fontWeight: FontWeight.bold,
+        color: darkTextLight,
+        letterSpacing: -0.3,
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _themeManager,
+      builder: (context, child) {
+        return MaterialApp(
+          title: 'Cüzdan',
+          debugShowCheckedModeBanner: false,
+          theme: lightTheme,
+          darkTheme: darkTheme,
+          themeMode: _themeManager.isDarkMode ? ThemeMode.dark : ThemeMode.light,
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: const [
+            Locale('tr', 'TR'),
+            Locale('en', 'US'),
+          ],
+          locale: const Locale('tr', 'TR'),
+          home: const AnaSayfa(),
+        );
+      },
     );
   }
 }
@@ -55,7 +284,11 @@ class AnaSayfa extends StatefulWidget {
 
 class _AnaSayfaState extends State<AnaSayfa> {
   List<Islem> islemler = [];
+  List<Account> accounts = [];
   bool _yukleniyor = true;
+  int _selectedIndex = 0; // BottomNavigationBar için
+  bool _exporting = false; // Export işlemi için loading durumu
+  late Box _accountsBox;
   
   // Gelir Kategorileri
   final List<Map<String, dynamic>> gelirKategorileri = [
@@ -125,27 +358,61 @@ class _AnaSayfaState extends State<AnaSayfa> {
         .fold(0.0, (sum, i) => sum + i.tutar);
   }
 
-  Widget _buildAylikOzeti(String baslik, double tutar, Color renk) {
-    return Column(
-      children: [
-        Text(
-          baslik,
-          style: const TextStyle(
-            fontSize: 12,
-            color: Colors.grey,
-            fontWeight: FontWeight.w500,
-          ),
+
+  Widget _buildAccountCard(Account account, ThemeData theme) {
+    return Container(
+      width: 140,
+      margin: const EdgeInsets.only(right: 10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: Colors.grey[200]!,
+          width: 1,
         ),
-        const SizedBox(height: 4),
-        Text(
-          '₺${tutar.toStringAsFixed(2)}',
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-            color: renk,
+      ),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: account.color.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              account.iconData,
+              color: account.color,
+              size: 20,
+            ),
           ),
-        ),
-      ],
+          const Spacer(),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                account.name,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: theme.colorScheme.onSurface.withOpacity(0.8),
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '₺${account.balance.toStringAsFixed(2)}',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: account.balance >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -177,7 +444,15 @@ class _AnaSayfaState extends State<AnaSayfa> {
                tarih.day == yesterday.day) {
       return 'Dün';
     } else {
-      return DateFormat('d MMM', 'tr_TR').format(tarih); // Örn: 16 Oca
+      // Format: "24 Ocak Cuma"
+      final formatted = DateFormat('d MMMM EEEE', 'tr_TR').format(tarih);
+      // Capitalize first letter of day name
+      final parts = formatted.split(' ');
+      if (parts.length >= 3) {
+        parts[2] = parts[2][0].toUpperCase() + parts[2].substring(1).toLowerCase();
+        return parts.join(' ');
+      }
+      return formatted;
     }
   }
 
@@ -190,23 +465,20 @@ class _AnaSayfaState extends State<AnaSayfa> {
             Icon(
               Icons.account_balance_wallet_outlined,
               size: 80,
-              color: Colors.grey[400],
+              color: Theme.of(context).colorScheme.onSurface.withOpacity(0.3),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 20),
             Text(
               'Henüz işlem yok',
-              style: TextStyle(
-                fontSize: 18,
-                color: Colors.grey[600],
-                fontWeight: FontWeight.w500,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurface,
               ),
             ),
             const SizedBox(height: 8),
             Text(
               'İşlem eklemek için + butonuna tıklayın',
-              style: TextStyle(
-                fontSize: 14,
-                color: Colors.grey[500],
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6),
               ),
             ),
           ],
@@ -218,165 +490,200 @@ class _AnaSayfaState extends State<AnaSayfa> {
     final tarihSiraliAnahtarlar = groupedIslemler.keys.toList()
       ..sort((a, b) => b.compareTo(a));
 
+    // Build a flat list structure: [header, transactions...] for each date
+    final List<Map<String, dynamic>> flatItems = [];
+    for (var tarih in tarihSiraliAnahtarlar) {
+      final gununIslemleri = groupedIslemler[tarih]!;
+      // Add header
+      flatItems.add({'type': 'header', 'tarih': tarih, 'islemler': gununIslemleri});
+      // Add transactions
+      for (var islem in gununIslemleri) {
+        flatItems.add({'type': 'transaction', 'tarih': tarih, 'islem': islem});
+      }
+    }
+
     return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: tarihSiraliAnahtarlar.length,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      itemCount: flatItems.length,
       itemBuilder: (context, index) {
-        final tarih = tarihSiraliAnahtarlar[index];
-        final gununIslemleri = groupedIslemler[tarih]!;
-
-        // Günün toplam gelir/giderini hesapla
-        double gunlukToplamGelir = gununIslemleri
-            .where((i) => i.tip == 'gelir')
-            .fold(0.0, (sum, i) => sum + i.tutar);
-        double gunlukToplamGider = gununIslemleri
-            .where((i) => i.tip == 'gider')
-            .fold(0.0, (sum, i) => sum + i.tutar);
+        final item = flatItems[index];
         
-        final gunlukToplamBakiye = gunlukToplamGelir - gunlukToplamGider;
+        if (item['type'] == 'header') {
+          final tarih = item['tarih'] as DateTime;
+          final gununIslemleri = item['islemler'] as List<Islem>;
+          
+          // Calculate daily totals
+          double gunlukToplamGelir = gununIslemleri
+              .where((i) => i.tip == 'gelir')
+              .fold(0.0, (sum, i) => sum + i.tutar);
+          double gunlukToplamGider = gununIslemleri
+              .where((i) => i.tip == 'gider')
+              .fold(0.0, (sum, i) => sum + i.tutar);
+          final gunlukToplamBakiye = gunlukToplamGelir - gunlukToplamGider;
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Gün Başlığı (Header)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    _formatGunBasligi(tarih),
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.grey[800],
-                    ),
+          return Padding(
+            padding: const EdgeInsets.only(top: 12, bottom: 8, left: 4),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  _formatGunBasligi(tarih),
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurface,
                   ),
-                  Text(
-                    '₺${gunlukToplamBakiye.toStringAsFixed(2)}',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: gunlukToplamBakiye >= 0 ? Colors.green[700] : Colors.red[700],
-                    ),
+                ),
+                Text(
+                  '₺${gunlukToplamBakiye.toStringAsFixed(2)}',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: gunlukToplamBakiye >= 0 
+                        ? const Color(0xFF10B981) 
+                        : const Color(0xFFEF4444),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-            // İşlemler
-            ...gununIslemleri.map((islem) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Dismissible(
-                  key: ValueKey(islem.tarih.millisecondsSinceEpoch.toString() + islem.tutar.toString()),
-                  direction: DismissDirection.endToStart,
-                  background: Container(
-                    alignment: Alignment.centerRight,
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    decoration: BoxDecoration(
-                      color: Colors.red[600],
-                      borderRadius: BorderRadius.circular(12),
+          );
+        } else {
+          final islem = item['islem'] as Islem;
+          final originalIndex = islemler.indexOf(islem);
+          
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Dismissible(
+              key: ValueKey('${islem.tarih.millisecondsSinceEpoch}_${islem.tutar}_${islem.kategori}_$originalIndex'),
+              direction: DismissDirection.endToStart,
+              background: Container(
+                alignment: Alignment.centerRight,
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEF4444),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: const Icon(Icons.delete_outline, color: Colors.white, size: 28),
+              ),
+              onDismissed: (direction) {
+                if (originalIndex != -1) {
+                  setState(() {
+                    islemler.removeAt(originalIndex);
+                  });
+                  _verileriKaydet();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('İşlem silindi'),
+                      behavior: SnackBarBehavior.floating,
+                      duration: Duration(seconds: 2),
                     ),
-                    child: const Icon(Icons.delete, color: Colors.white),
+                  );
+                }
+              },
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: Colors.grey[200]!,
+                    width: 1,
                   ),
-                  confirmDismiss: (direction) async {
-                    return await showDialog(
-                      context: context,
-                      builder: (context) => AlertDialog(
-                        title: const Text('İşlemi Sil'),
-                        content: const Text('Bu işlemi silmek istediğinizden emin misiniz?'),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(context, false),
-                            child: const Text('İptal'),
-                          ),
-                          TextButton(
-                            onPressed: () => Navigator.pop(context, true),
-                            style: TextButton.styleFrom(foregroundColor: Colors.red),
-                            child: const Text('Sil'),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                  onDismissed: (direction) {
+                ),
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  onLongPress: () {
                     final originalIndex = islemler.indexOf(islem);
-                    setState(() {
-                      islemler.removeAt(originalIndex);
-                    });
-                    _verileriKaydet();
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('İşlem silindi'),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
+                    if (originalIndex != -1) {
+                      _islemDuzenleDialog(context, originalIndex);
+                    }
                   },
-                  child: Card(
-                    margin: EdgeInsets.zero,
-                    elevation: 1,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                  leading: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: islem.tip == 'gelir' 
+                          ? const Color(0xFF10B981).withOpacity(0.1)
+                          : const Color(0xFFEF4444).withOpacity(0.1),
+                      shape: BoxShape.circle,
                     ),
-                    child: ListTile(
-                      onLongPress: () {
-                        final originalIndex = islemler.indexOf(islem);
-                        _islemDuzenleDialog(context, originalIndex);
-                      },
-                      leading: Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: (islem.tip == 'gelir' ? Colors.green[100] : Colors.red[100]),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          islem.iconData,
-                          color: (islem.tip == 'gelir' ? Colors.green[700] : Colors.red[700]),
-                          size: 24,
-                        ),
+                    child: Icon(
+                      islem.iconData,
+                      color: islem.tip == 'gelir' 
+                          ? const Color(0xFF10B981)
+                          : const Color(0xFFEF4444),
+                      size: 20,
+                    ),
+                  ),
+                  title: Text(
+                    islem.kategori,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
+                  ),
+                  subtitle: Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      islem.aciklama != null && islem.aciklama!.isNotEmpty 
+                          ? islem.aciklama! 
+                          : 'Açıklama yok',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6),
                       ),
-                      title: Text(
-                        islem.kategori,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (islem.imagePath != null)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: Icon(
+                            Icons.attach_file,
+                            color: Theme.of(context).colorScheme.primary,
+                            size: 16,
+                          ),
                         ),
-                      ),
-                      subtitle: Text(
-                        islem.aciklama != null && islem.aciklama!.isNotEmpty ? islem.aciklama! : 'Açıklama yok',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: Colors.grey[600],
-                        ),
-                      ),
-                      trailing: Column(
+                      Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           Text(
                             '${islem.tip == 'gelir' ? '+' : '-'}₺${islem.tutar.toStringAsFixed(2)}',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: (islem.tip == 'gelir' ? Colors.green[700] : Colors.red[700]),
+                            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: islem.tip == 'gelir' 
+                                  ? const Color(0xFF10B981)
+                                  : const Color(0xFFEF4444),
                             ),
                           ),
+                          const SizedBox(height: 2),
                           Text(
                             DateFormat('HH:mm').format(islem.tarih),
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Colors.grey[500],
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: Theme.of(context).colorScheme.onSurface.withOpacity(0.5),
+                              fontWeight: FontWeight.w500,
                             ),
                           ),
                         ],
                       ),
-                    ),
+                    ],
                   ),
+                  onTap: () {
+                    if (islem.imagePath != null) {
+                      _showImageDialog(context, islem.imagePath!);
+                    } else {
+                      final originalIndex = islemler.indexOf(islem);
+                      if (originalIndex != -1) {
+                        _islemDuzenleDialog(context, originalIndex);
+                      }
+                    }
+                  },
                 ),
-              );
-            }),
-          ],
-        );
+              ),
+            ),
+          );
+        }
       },
     );
   }
@@ -405,6 +712,71 @@ class _AnaSayfaState extends State<AnaSayfa> {
     }
   }
 
+  // Arama ekranını göster
+  void _showSearch(BuildContext context) {
+    showSearch(
+      context: context,
+      delegate: TransactionSearchDelegate(
+        islemler: islemler,
+        onEdit: (index) {
+          Navigator.pop(context);
+          Future.delayed(const Duration(milliseconds: 300), () {
+            if (mounted) {
+              _islemDuzenleDialog(context, index);
+            }
+          });
+        },
+      ),
+    );
+  }
+
+  // Veri dışa aktarma
+  Future<void> _handleExport() async {
+    if (islemler.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Dışa aktarılacak işlem bulunamadı'),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _exporting = true;
+    });
+
+    try {
+      await ExportService.exportToCSV(islemler);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Veriler başarıyla dışa aktarıldı'),
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: FinansAppColors.primaryIndigo,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Hata: $e'),
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _exporting = false;
+        });
+      }
+    }
+  }
+
   // Veri kaydetme
   Future<void> _verileriKaydet() async {
     try {
@@ -430,7 +802,337 @@ class _AnaSayfaState extends State<AnaSayfa> {
   @override
   void initState() {
     super.initState();
-    _verileriYukle();
+    _accountsBox = Hive.box('accounts');
+    _initializeAccounts();
+    _verileriYukle().then((_) {
+      // Veriler yüklendikten sonra tekrarlayan işlemleri kontrol et
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _checkRecurringTransactions();
+        _updateAccountBalances();
+      });
+    });
+  }
+
+  // Varsayılan hesapları oluştur
+  Future<void> _initializeAccounts() async {
+    try {
+      final existingAccounts = _accountsBox.values.toList();
+      
+      if (existingAccounts.isEmpty) {
+        // Varsayılan hesapları oluştur
+        final defaultAccounts = [
+          Account(
+            id: 'cash_1',
+            name: 'Nakit',
+            type: 'Cash',
+            balance: 0.0,
+            iconCode: Icons.account_balance_wallet.codePoint,
+            colorValue: const Color(0xFF10B981).value, // Green
+          ),
+          Account(
+            id: 'credit_1',
+            name: 'Kredi Kartı',
+            type: 'CreditCard',
+            balance: 0.0,
+            iconCode: Icons.credit_card.codePoint,
+            colorValue: const Color(0xFFEF4444).value, // Red
+          ),
+          Account(
+            id: 'bank_1',
+            name: 'Banka Hesabı',
+            type: 'Bank',
+            balance: 0.0,
+            iconCode: Icons.account_balance.codePoint,
+            colorValue: FinansAppColors.primaryIndigo.value, // Indigo
+          ),
+        ];
+
+        for (var account in defaultAccounts) {
+          await _accountsBox.put(account.id, account.toJson());
+        }
+      }
+
+      // Hesapları yükle
+      _loadAccounts();
+    } catch (e) {
+      debugPrint('Hesap başlatma hatası: $e');
+    }
+  }
+
+  // Hesapları yükle
+  void _loadAccounts() {
+    try {
+      final accountsList = _accountsBox.values.toList();
+      setState(() {
+        accounts = accountsList
+            .map((item) => Account.fromJson(item as Map<String, dynamic>))
+            .toList();
+      });
+    } catch (e) {
+      debugPrint('Hesap yükleme hatası: $e');
+    }
+  }
+
+  // Hesap bakiyelerini güncelle
+  void _updateAccountBalances() {
+    final updatedAccounts = accounts.map((account) {
+      final accountTransactions = islemler.where((islem) => islem.accountId == account.id).toList();
+      double balance = 0.0;
+      
+      for (var islem in accountTransactions) {
+        if (islem.tip == 'gelir') {
+          balance += islem.tutar;
+        } else {
+          balance -= islem.tutar;
+        }
+      }
+
+      return account.copyWith(balance: balance);
+    }).toList();
+
+    setState(() {
+      accounts = updatedAccounts;
+    });
+
+    // Güncellenmiş hesapları kaydet
+    for (var account in updatedAccounts) {
+      _accountsBox.put(account.id, account.toJson());
+    }
+  }
+
+  // Tekrarlayan işlemleri kontrol et ve gerekirse ekle
+  void _checkRecurringTransactions() {
+    if (islemler.isEmpty) return;
+
+    final now = DateTime.now();
+    final currentMonth = DateTime(now.year, now.month);
+    final List<String> addedTransactions = [];
+
+    // Tüm tekrarlayan işlemleri bul
+    final recurringTransactions = islemler.where((islem) => islem.isRecurring).toList();
+
+    for (var originalIslem in recurringTransactions) {
+      // Bu ay için bu işlem zaten eklenmiş mi kontrol et
+      final alreadyAddedThisMonth = islemler.any((islem) =>
+          islem.kategori == originalIslem.kategori &&
+          islem.tutar == originalIslem.tutar &&
+          islem.tip == originalIslem.tip &&
+          islem.isRecurring == false && // Tekrarlayan değil, eklenmiş olan
+          DateTime(islem.tarih.year, islem.tarih.month) == currentMonth);
+
+      if (!alreadyAddedThisMonth) {
+        // Orijinal işlemin ayını kontrol et
+        final originalMonth = DateTime(originalIslem.tarih.year, originalIslem.tarih.month);
+        
+        // Eğer bu ay yeni bir ay ise ve henüz eklenmemişse ekle
+        if (currentMonth.isAfter(originalMonth)) {
+          // Yeni işlem oluştur (isRecurring = false, çünkü bu eklenmiş olan)
+          final newIslem = Islem(
+            kategori: originalIslem.kategori,
+            tutar: originalIslem.tutar,
+            tip: originalIslem.tip,
+            tarih: DateTime(now.year, now.month, originalIslem.tarih.day),
+            aciklama: originalIslem.aciklama,
+            iconCode: originalIslem.iconCode,
+            isRecurring: false, // Eklenen işlem tekrarlayan değil
+            accountId: originalIslem.accountId,
+          );
+
+          setState(() {
+            islemler.insert(0, newIslem);
+          });
+          addedTransactions.add(originalIslem.kategori);
+        }
+      }
+    }
+
+    // Eğer yeni işlemler eklendiyse kaydet ve bildirim göster
+    if (addedTransactions.isNotEmpty) {
+      _verileriKaydet();
+      
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Otomatik işlemler eklendi: ${addedTransactions.join(', ')}',
+            ),
+            backgroundColor: FinansAppColors.primaryIndigo,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 4),
+            action: SnackBarAction(
+              label: 'Tamam',
+              textColor: Colors.white,
+              onPressed: () {},
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Widget _buildHomePage() {
+    final theme = Theme.of(context);
+    final toplamVarlik = accounts.fold(0.0, (sum, account) => sum + account.balance);
+
+    return Column(
+      children: [
+        // Özet Kartları - Premium White Cards
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              // Toplam Varlık Kartı
+              Container(
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surface,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: Colors.grey[200]!,
+                    width: 1,
+                  ),
+                ),
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  children: [
+                    Text(
+                      'Toplam Varlık',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurface.withOpacity(0.6),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '₺${toplamVarlik.toStringAsFixed(2)}',
+                      style: theme.textTheme.headlineMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: toplamVarlik >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              // Hesap Kartları - Horizontal Scrollable
+              SizedBox(
+                height: 120,
+                child: ListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  itemCount: accounts.length,
+                  itemBuilder: (context, index) {
+                    final account = accounts[index];
+                    return _buildAccountCard(account, theme);
+                  },
+                ),
+              ),
+              const SizedBox(height: 12),
+              // Gelir ve Gider Kartları
+              Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: Colors.grey[200]!,
+                          width: 1,
+                        ),
+                      ),
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF10B981).withOpacity(0.1),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.trending_up,
+                              color: Color(0xFF10B981),
+                              size: 20,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            'Gelir',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: theme.colorScheme.onSurface.withOpacity(0.6),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            '₺${getAylikToplamGelir().toStringAsFixed(2)}',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF10B981),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: Colors.grey[200]!,
+                          width: 1,
+                        ),
+                      ),
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEF4444).withOpacity(0.1),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.trending_down,
+                              color: Color(0xFFEF4444),
+                              size: 20,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            'Gider',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: theme.colorScheme.onSurface.withOpacity(0.6),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            '₺${getAylikToplamGider().toStringAsFixed(2)}',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFFEF4444),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+
+        // İşlem Listesi
+        Expanded(
+          child: _buildGroupedIslemListesi(),
+        ),
+      ],
+    );
   }
 
   @override
@@ -444,217 +1146,180 @@ class _AnaSayfaState extends State<AnaSayfa> {
       );
     }
 
-    final toplamGelir = getToplamGelir();
-    final toplamGider = getToplamGider();
-    final bakiye = getBakiye();
-
+    final theme = Theme.of(context);
+    
     return Scaffold(
-      backgroundColor: Colors.grey[100],
-      appBar: AppBar(
-        title: const Text(
-          'Kişisel Finans',
-          style: TextStyle(fontWeight: FontWeight.bold),
+      backgroundColor: theme.scaffoldBackgroundColor,
+        appBar: AppBar(
+        title: Text(
+          _selectedIndex == 0 
+              ? 'Cüzdan' 
+              : _selectedIndex == 1 
+                  ? 'Analiz' 
+                  : 'Borç Defteri',
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w600,
+            color: theme.colorScheme.onSurface,
+          ),
         ),
         centerTitle: true,
         elevation: 0,
-        flexibleSpace: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [Colors.teal[400]!, Colors.teal[600]!],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
+        backgroundColor: theme.colorScheme.surface,
+        iconTheme: IconThemeData(color: theme.colorScheme.onSurface),
+        actions: [
+          if (_selectedIndex == 0 && !_yukleniyor) ...[
+            IconButton(
+              icon: const Icon(Icons.search),
+              onPressed: () => _showSearch(context),
+              tooltip: 'Ara',
+              color: theme.colorScheme.primary,
+            ),
+            _exporting
+                ? Padding(
+                    padding: const EdgeInsets.all(16.0),
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(theme.colorScheme.primary),
+                      ),
+                    ),
+                  )
+                : IconButton(
+                    icon: const Icon(Icons.upload_file),
+                    onPressed: () => _handleExport(),
+                    tooltip: 'Verileri Dışa Aktar',
+                    color: theme.colorScheme.primary,
+                  ),
+          ],
+        ],
+      ),
+      drawer: _selectedIndex == 0 ? _buildDrawer(context) : null,
+      body: _selectedIndex == 0 
+          ? _buildHomePage() 
+          : _selectedIndex == 1 
+              ? const StatisticsPage() 
+              : const DebtPage(),
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(theme.brightness == Brightness.dark ? 0.3 : 0.05),
+              blurRadius: 10,
+              offset: const Offset(0, -2),
+            ),
+          ],
+          border: Border(
+            top: BorderSide(
+              color: theme.brightness == Brightness.dark 
+                  ? theme.colorScheme.surface 
+                  : theme.scaffoldBackgroundColor,
+              width: 0.5,
             ),
           ),
         ),
-      ),
-      drawer: _buildDrawer(context),
-      body: Column(
-        children: [
-          // Özet Kartları
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [Colors.teal[400]!, Colors.teal[600]!],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
+        child: BottomNavigationBar(
+          currentIndex: _selectedIndex,
+          onTap: (index) {
+            setState(() {
+              _selectedIndex = index;
+            });
+          },
+          backgroundColor: theme.colorScheme.surface,
+          selectedItemColor: theme.colorScheme.primary,
+          unselectedItemColor: theme.colorScheme.onSurface.withOpacity(0.6),
+          selectedLabelStyle: const TextStyle(
+            fontWeight: FontWeight.w600,
+            fontSize: 12,
+          ),
+          unselectedLabelStyle: const TextStyle(
+            fontWeight: FontWeight.normal,
+            fontSize: 12,
+          ),
+          type: BottomNavigationBarType.fixed,
+          elevation: 0,
+          items: const [
+            BottomNavigationBarItem(
+              icon: Icon(Icons.list_outlined),
+              activeIcon: Icon(Icons.list),
+              label: 'İşlemler',
             ),
-            child: Column(
-              children: [
-                // Bakiye Kartı
-                Card(
+            BottomNavigationBarItem(
+              icon: Icon(Icons.analytics_outlined),
+              activeIcon: Icon(Icons.analytics),
+              label: 'Analiz',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.account_balance_wallet_outlined),
+              activeIcon: Icon(Icons.account_balance_wallet),
+              label: 'Borçlar',
+            ),
+          ],
+        ),
+      ),
+      floatingActionButton: _selectedIndex == 0 || _selectedIndex == 2
+          ? FloatingActionButton.extended(
+              onPressed: () {
+                if (_selectedIndex == 0) {
+                  _islemEkleDialog(context);
+                } else if (_selectedIndex == 2) {
+                  _borcEkleDialog(context);
+                }
+              },
+              backgroundColor: theme.colorScheme.primary,
+              icon: const Icon(Icons.add, color: Colors.white),
+              label: Text(
+                _selectedIndex == 0 ? 'İşlem Ekle' : 'Borç/Alacak Ekle',
+                style: const TextStyle(
                   color: Colors.white,
-                  margin: const EdgeInsets.only(bottom: 12),
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      children: [
-                        const Text(
-                          'Toplam Bakiye',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: Colors.grey,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          '₺${bakiye.toStringAsFixed(2)}',
-                          style: TextStyle(
-                            fontSize: 32,
-                            fontWeight: FontWeight.bold,
-                            color: bakiye >= 0 ? Colors.green[700] : Colors.red[700],
-                          ),
-                        ),
-                        const Divider(height: 24, thickness: 1),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
-                          children: [
-                            _buildAylikOzeti(
-                                'Aylık Gelir', getAylikToplamGelir(), Colors.green[700]!),
-                            _buildAylikOzeti(
-                                'Aylık Gider', getAylikToplamGider(), Colors.red[700]!),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
+                  fontWeight: FontWeight.w600,
                 ),
-                const SizedBox(height: 16),
-                // Gelir ve Gider Kartları
-                Row(
-                  children: [
-                    Expanded(
-                      child: Card(
-                        color: Colors.green[50],
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            children: [
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(Icons.trending_up, color: Colors.green[700], size: 20),
-                                  const SizedBox(width: 4),
-                                  const Text(
-                                    'Gelir',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w500,
-                                      color: Colors.grey,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                '₺${toplamGelir.toStringAsFixed(2)}',
-                                style: TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.green[700],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Card(
-                        color: Colors.red[50],
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            children: [
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(Icons.trending_down, color: Colors.red[700], size: 20),
-                                  const SizedBox(width: 4),
-                                  const Text(
-                                    'Gider',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w500,
-                                      color: Colors.grey,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                '₺${toplamGider.toStringAsFixed(2)}',
-                                style: TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.red[700],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          // İşlem Listesi
-          Expanded(
-            child: _buildGroupedIslemListesi(),
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _islemEkleDialog(context),
-        backgroundColor: Colors.teal[600],
-        icon: const Icon(Icons.add),
-        label: const Text('İşlem Ekle'),
-      ),
+              ),
+            )
+          : null,
     );
   }
 
   Widget _buildDrawer(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final themeManager = ThemeManager();
+
     return Drawer(
+      backgroundColor: theme.colorScheme.surface,
       child: Column(
         children: [
           // Drawer Header
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.only(top: 50, bottom: 20),
+            padding: const EdgeInsets.only(top: 60, bottom: 24),
             decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [Colors.teal[400]!, Colors.teal[600]!],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
+              color: theme.colorScheme.primary,
             ),
             child: Column(
               children: [
                 Container(
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: Colors.white.withOpacity(0.2),
                     shape: BoxShape.circle,
                   ),
-                  child: Icon(
+                  child: const Icon(
                     Icons.account_balance_wallet,
                     size: 48,
-                    color: Colors.teal[700],
+                    color: Colors.white,
                   ),
                 ),
                 const SizedBox(height: 16),
                 const Text(
-                  'Kişisel Finans',
+                  'Cüzdan',
                   style: TextStyle(
                     fontSize: 24,
                     fontWeight: FontWeight.bold,
                     color: Colors.white,
+                    letterSpacing: -0.5,
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -670,30 +1335,74 @@ class _AnaSayfaState extends State<AnaSayfa> {
           ),
           // Menü Öğeleri
           ListTile(
-            leading: Icon(Icons.home, color: Colors.teal[700]),
-            title: const Text(
+            leading: Icon(Icons.home_outlined, color: theme.colorScheme.primary),
+            title: Text(
               'Ana Sayfa',
-              style: TextStyle(fontWeight: FontWeight.w500),
+              style: TextStyle(
+                fontWeight: FontWeight.w500,
+                color: theme.colorScheme.onSurface,
+              ),
             ),
             onTap: () {
-              Navigator.pop(context); // Drawer'ı kapat
+              Navigator.pop(context);
+              setState(() {
+                _selectedIndex = 0;
+              });
             },
           ),
           ListTile(
-            leading: Icon(Icons.pie_chart, color: Colors.teal[700]),
-            title: const Text(
-              'İstatistikler',
-              style: TextStyle(fontWeight: FontWeight.w500),
+            leading: Icon(Icons.analytics_outlined, color: theme.colorScheme.primary),
+            title: Text(
+              'Analiz',
+              style: TextStyle(
+                fontWeight: FontWeight.w500,
+                color: theme.colorScheme.onSurface,
+              ),
             ),
             onTap: () {
-              Navigator.pop(context); // Drawer'ı kapat
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => IstatistiklerSayfasi(islemler: islemler, kategoriler: kategoriler),
-                ),
-              );
+              Navigator.pop(context);
+              setState(() {
+                _selectedIndex = 1;
+              });
             },
+          ),
+          ListTile(
+            leading: Icon(Icons.account_balance_wallet_outlined, color: theme.colorScheme.primary),
+            title: Text(
+              'Borçlar',
+              style: TextStyle(
+                fontWeight: FontWeight.w500,
+                color: theme.colorScheme.onSurface,
+              ),
+            ),
+            onTap: () {
+              Navigator.pop(context);
+              setState(() {
+                _selectedIndex = 2;
+              });
+            },
+          ),
+          const Divider(),
+          // Karanlık Mod Toggle
+          ListTile(
+            leading: Icon(
+              isDark ? Icons.dark_mode : Icons.light_mode,
+              color: theme.colorScheme.primary,
+            ),
+            title: Text(
+              'Karanlık Mod',
+              style: TextStyle(
+                fontWeight: FontWeight.w500,
+                color: theme.colorScheme.onSurface,
+              ),
+            ),
+            trailing: Switch(
+              value: isDark,
+              onChanged: (value) {
+                themeManager.setTheme(value);
+              },
+              activeColor: theme.colorScheme.primary,
+            ),
           ),
         ],
       ),
@@ -704,8 +1413,12 @@ class _AnaSayfaState extends State<AnaSayfa> {
     String? secilenKategori;
     int? secilenIconCode;
     int secilenTipIndex = 1; // 0: Gelir, 1: Gider
+    bool isRecurring = false; // Her ay tekrarla
+    String? selectedImagePath; // Seçilen resim yolu
+    String? selectedAccountId = accounts.isNotEmpty ? accounts.first.id : null; // Seçilen hesap
     final tutarController = TextEditingController();
     final aciklamaController = TextEditingController();
+    final ImagePicker _imagePicker = ImagePicker();
 
     showModalBottomSheet(
       context: context,
@@ -846,6 +1559,143 @@ class _AnaSayfaState extends State<AnaSayfa> {
                     fillColor: Colors.grey[50],
                   ),
                 ),
+                const SizedBox(height: 16),
+                
+                // Fiş/Fotoğraf Ekle Butonu
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.grey[50],
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.camera_alt,
+                            color: selectedImagePath != null 
+                                ? FinansAppColors.primaryIndigo 
+                                : Colors.grey[600],
+                            size: 20,
+                          ),
+                          const SizedBox(width: 12),
+                          Text(
+                            'Fiş/Fotoğraf Ekle',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              color: FinansAppColors.textDark,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Row(
+                        children: [
+                          if (selectedImagePath != null)
+                            Container(
+                              margin: const EdgeInsets.only(right: 8),
+                              width: 50,
+                              height: 50,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: FinansAppColors.primaryIndigo,
+                                  width: 2,
+                                ),
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(6),
+                                child: Image.file(
+                                  File(selectedImagePath!),
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                            ),
+                          IconButton(
+                            icon: Icon(
+                              selectedImagePath != null ? Icons.delete_outline : Icons.add_photo_alternate,
+                              color: FinansAppColors.primaryIndigo,
+                            ),
+                            onPressed: () {
+                              if (selectedImagePath != null) {
+                                setModalState(() {
+                                  selectedImagePath = null;
+                                });
+                              } else {
+                                _showImagePickerBottomSheet(
+                                  context,
+                                  setModalState,
+                                  _imagePicker,
+                                  (path) {
+                                    setModalState(() {
+                                      selectedImagePath = path;
+                                    });
+                                  },
+                                );
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                
+                // Her Ay Tekrarla Switch
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.grey[50],
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.repeat,
+                            color: isRecurring ? FinansAppColors.primaryIndigo : Colors.grey[600],
+                            size: 20,
+                          ),
+                          const SizedBox(width: 12),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Her Ay Tekrarla',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: FinansAppColors.textDark,
+                                ),
+                              ),
+                              Text(
+                                'Bu işlem her ay otomatik eklenecek',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: FinansAppColors.textGray,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      Switch(
+                        value: isRecurring,
+                        onChanged: (value) {
+                          setModalState(() {
+                            isRecurring = value;
+                          });
+                        },
+                        activeColor: FinansAppColors.primaryIndigo,
+                      ),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 24),
 
                 // Kaydet Butonu
@@ -869,10 +1719,14 @@ class _AnaSayfaState extends State<AnaSayfa> {
                                     ? null 
                                     : aciklamaController.text,
                                 iconCode: secilenIconCode,
+                                isRecurring: isRecurring,
+                                imagePath: selectedImagePath,
+                                accountId: selectedAccountId ?? accounts.first.id,
                               ),
                             );
                           });
                           _verileriKaydet();
+                          _updateAccountBalances();
                           Navigator.pop(context);
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
@@ -916,6 +1770,434 @@ class _AnaSayfaState extends State<AnaSayfa> {
                 const SizedBox(height: 16),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // Tam ekran resim gösterici dialog
+  void _showImageDialog(BuildContext context, String imagePath) {
+    showDialog(
+      context: context,
+      builder: (context) => Dialog(
+        backgroundColor: Colors.transparent,
+        child: Stack(
+          children: [
+            Center(
+              child: InteractiveViewer(
+                child: Image.file(
+                  File(imagePath),
+                  fit: BoxFit.contain,
+                ),
+              ),
+            ),
+            Positioned(
+              top: 40,
+              right: 20,
+              child: IconButton(
+                icon: const Icon(Icons.close, color: Colors.white, size: 30),
+                onPressed: () => Navigator.pop(context),
+                style: IconButton.styleFrom(
+                  backgroundColor: Colors.black54,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // Resim seçici bottom sheet
+  void _showImagePickerBottomSheet(
+    BuildContext context,
+    StateSetter setModalState,
+    ImagePicker imagePicker,
+    Function(String) onImageSelected,
+  ) {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) => Container(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Fotoğraf Seç',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 24),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                _buildImagePickerOption(
+                  context,
+                  Icons.camera_alt,
+                  'Kamera',
+                  FinansAppColors.primaryIndigo,
+                  () async {
+                    Navigator.pop(context);
+                    final XFile? image = await imagePicker.pickImage(
+                      source: ImageSource.camera,
+                    );
+                    if (image != null) {
+                      onImageSelected(image.path);
+                    }
+                  },
+                ),
+                _buildImagePickerOption(
+                  context,
+                  Icons.photo_library,
+                  'Galeri',
+                  FinansAppColors.primaryIndigo,
+                  () async {
+                    Navigator.pop(context);
+                    final XFile? image = await imagePicker.pickImage(
+                      source: ImageSource.gallery,
+                    );
+                    if (image != null) {
+                      onImageSelected(image.path);
+                    }
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildImagePickerOption(
+    BuildContext context,
+    IconData icon,
+    String label,
+    Color color,
+    VoidCallback onTap,
+  ) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.1),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: color.withOpacity(0.3)),
+        ),
+        child: Column(
+          children: [
+            Icon(icon, size: 48, color: color),
+            const SizedBox(height: 12),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // Borç/Alacak Ekleme Dialog'u
+  void _borcEkleDialog(BuildContext context) {
+    String selectedType = 'Borrowed'; // 'Lent' or 'Borrowed'
+    DateTime? selectedDate;
+    final personController = TextEditingController();
+    final amountController = TextEditingController();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      isDismissible: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setModalState) => Container(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(context).viewInsets.bottom,
+            left: 16,
+            right: 16,
+            top: 16,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Yeni Borç/Alacak',
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+
+              // Tip Seçimi (Borç/Alacak)
+              Container(
+                decoration: BoxDecoration(
+                  color: Colors.grey[200],
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () {
+                          setModalState(() {
+                            selectedType = 'Borrowed';
+                          });
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          decoration: BoxDecoration(
+                            color: selectedType == 'Borrowed' 
+                                ? const Color(0xFFEF4444) 
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.trending_down,
+                                color: selectedType == 'Borrowed' 
+                                    ? Colors.white 
+                                    : Colors.grey[700],
+                                size: 20,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Borç',
+                                style: TextStyle(
+                                  color: selectedType == 'Borrowed' 
+                                      ? Colors.white 
+                                      : Colors.grey[700],
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () {
+                          setModalState(() {
+                            selectedType = 'Lent';
+                          });
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          decoration: BoxDecoration(
+                            color: selectedType == 'Lent' 
+                                ? const Color(0xFF10B981) 
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.trending_up,
+                                color: selectedType == 'Lent' 
+                                    ? Colors.white 
+                                    : Colors.grey[700],
+                                size: 20,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Alacak',
+                                style: TextStyle(
+                                  color: selectedType == 'Lent' 
+                                      ? Colors.white 
+                                      : Colors.grey[700],
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+
+              // Kişi Adı
+              TextField(
+                controller: personController,
+                decoration: InputDecoration(
+                  labelText: 'Kişi Adı',
+                  prefixIcon: const Icon(Icons.person),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  filled: true,
+                  fillColor: Colors.grey[50],
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // Tutar
+              TextField(
+                controller: amountController,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'Tutar (₺)',
+                  prefixIcon: const Icon(Icons.currency_lira),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  filled: true,
+                  fillColor: Colors.grey[50],
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // Vade Tarihi
+              InkWell(
+                onTap: () async {
+                  final date = await showDatePicker(
+                    context: context,
+                    initialDate: DateTime.now(),
+                    firstDate: DateTime.now(),
+                    lastDate: DateTime.now().add(const Duration(days: 3650)),
+                    locale: const Locale('tr', 'TR'),
+                  );
+                  if (date != null) {
+                    setModalState(() {
+                      selectedDate = date;
+                    });
+                  }
+                },
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.grey[50],
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.grey[300]!),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.calendar_today, color: FinansAppColors.textGray),
+                      const SizedBox(width: 12),
+                      Text(
+                        selectedDate == null
+                            ? 'Vade Tarihi Seç'
+                            : DateFormat('d MMMM yyyy', 'tr_TR').format(selectedDate!),
+                        style: TextStyle(
+                          fontSize: 16,
+                          color: selectedDate == null 
+                              ? FinansAppColors.textGray 
+                              : FinansAppColors.textDark,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 24),
+
+              // Kaydet Butonu
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () {
+                    if (personController.text.isNotEmpty && 
+                        amountController.text.isNotEmpty && 
+                        selectedDate != null) {
+                      final tutar = double.tryParse(amountController.text.replaceAll(',', '.'));
+                      if (tutar != null && tutar > 0) {
+                        final newDebt = DebtItem(
+                          id: DateTime.now().millisecondsSinceEpoch.toString(),
+                          personName: personController.text,
+                          amount: tutar,
+                          type: selectedType,
+                          dueDate: selectedDate!,
+                          isPaid: false,
+                        );
+
+                        // Hive box'a kaydet
+                        final debtsBox = Hive.box('debts');
+                        debtsBox.put(newDebt.id, newDebt.toJson());
+
+                        Navigator.pop(context);
+                        // DebtPage'i yenile (eğer açıksa)
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('${selectedType == 'Lent' ? 'Alacak' : 'Borç'} eklendi'),
+                              backgroundColor: selectedType == 'Lent' 
+                                  ? const Color(0xFF10B981) 
+                                  : const Color(0xFFEF4444),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        }
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Lütfen geçerli bir tutar girin'),
+                            backgroundColor: Colors.orange,
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      }
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Lütfen tüm alanları doldurun'),
+                          backgroundColor: Colors.orange,
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    }
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: selectedType == 'Lent' 
+                        ? const Color(0xFF10B981) 
+                        : const Color(0xFFEF4444),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const Text(
+                    'Kaydet',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
           ),
         ),
       ),
@@ -997,8 +2279,14 @@ class _AnaSayfaState extends State<AnaSayfa> {
     String? secilenKategori = mevcutIslem.kategori;
     int? secilenIconCode = mevcutIslem.iconCode;
     int secilenTipIndex = mevcutIslem.tip == 'gelir' ? 0 : 1;
+    bool isRecurring = mevcutIslem.isRecurring;
+    String? selectedImagePath = mevcutIslem.imagePath;
+    String? selectedAccountId = mevcutIslem.accountId.isNotEmpty 
+        ? mevcutIslem.accountId 
+        : (accounts.isNotEmpty ? accounts.first.id : null);
     final tutarController = TextEditingController(text: mevcutIslem.tutar.toString());
     final aciklamaController = TextEditingController(text: mevcutIslem.aciklama ?? '');
+    final ImagePicker _imagePicker = ImagePicker();
 
     showModalBottomSheet(
       context: context,
@@ -1143,6 +2431,146 @@ class _AnaSayfaState extends State<AnaSayfa> {
                     fillColor: Colors.grey[50],
                   ),
                 ),
+                const SizedBox(height: 16),
+                
+                // Fiş/Fotoğraf Ekle Butonu
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.grey[50],
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.camera_alt,
+                            color: selectedImagePath != null 
+                                ? FinansAppColors.primaryIndigo 
+                                : Colors.grey[600],
+                            size: 20,
+                          ),
+                          const SizedBox(width: 12),
+                          Text(
+                            'Fiş/Fotoğraf Ekle',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              color: FinansAppColors.textDark,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Row(
+                        children: [
+                          if (selectedImagePath != null)
+                            GestureDetector(
+                              onTap: () => _showImageDialog(context, selectedImagePath!),
+                              child: Container(
+                                margin: const EdgeInsets.only(right: 8),
+                                width: 50,
+                                height: 50,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: FinansAppColors.primaryIndigo,
+                                    width: 2,
+                                  ),
+                                ),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: Image.file(
+                                    File(selectedImagePath!),
+                                    fit: BoxFit.cover,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          IconButton(
+                            icon: Icon(
+                              selectedImagePath != null ? Icons.delete_outline : Icons.add_photo_alternate,
+                              color: FinansAppColors.primaryIndigo,
+                            ),
+                            onPressed: () {
+                              if (selectedImagePath != null) {
+                                setModalState(() {
+                                  selectedImagePath = null;
+                                });
+                              } else {
+                                _showImagePickerBottomSheet(
+                                  context,
+                                  setModalState,
+                                  _imagePicker,
+                                  (path) {
+                                    setModalState(() {
+                                      selectedImagePath = path;
+                                    });
+                                  },
+                                );
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                
+                // Her Ay Tekrarla Switch
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.grey[50],
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.repeat,
+                            color: isRecurring ? FinansAppColors.primaryIndigo : Colors.grey[600],
+                            size: 20,
+                          ),
+                          const SizedBox(width: 12),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Her Ay Tekrarla',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: FinansAppColors.textDark,
+                                ),
+                              ),
+                              Text(
+                                'Bu işlem her ay otomatik eklenecek',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: FinansAppColors.textGray,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      Switch(
+                        value: isRecurring,
+                        onChanged: (value) {
+                          setModalState(() {
+                            isRecurring = value;
+                          });
+                        },
+                        activeColor: FinansAppColors.primaryIndigo,
+                      ),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 24),
 
                 // Güncelle Butonu
@@ -1164,9 +2592,13 @@ class _AnaSayfaState extends State<AnaSayfa> {
                                   ? null 
                                   : aciklamaController.text,
                               iconCode: secilenIconCode,
+                              isRecurring: isRecurring,
+                              imagePath: selectedImagePath,
+                              accountId: selectedAccountId ?? accounts.first.id,
                             );
                           });
                           _verileriKaydet();
+                          _updateAccountBalances();
                           Navigator.pop(context);
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
@@ -1214,38 +2646,6 @@ class _AnaSayfaState extends State<AnaSayfa> {
     );
   }
 
-  void _silOnayiGoster(BuildContext context, int index) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('İşlemi Sil'),
-        content: const Text('Bu işlemi silmek istediğinizden emin misiniz?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('İptal'),
-          ),
-          TextButton(
-            onPressed: () {
-              setState(() {
-                islemler.removeAt(index);
-              });
-              _verileriKaydet(); // Veriyi kaydet
-              Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('İşlem silindi'),
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
-            },
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: const Text('Sil'),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 // İstatistikler Sayfası
@@ -1535,6 +2935,69 @@ class IstatistiklerSayfasi extends StatelessWidget {
   }
 }
 
+// Account Model
+class Account {
+  final String id;
+  final String name;
+  final String type; // 'Cash', 'Bank', 'CreditCard'
+  final double balance;
+  final int iconCode;
+  final int colorValue; // Color value as int
+
+  Account({
+    required this.id,
+    required this.name,
+    required this.type,
+    this.balance = 0.0,
+    int? iconCode,
+    int? colorValue,
+  }) : iconCode = iconCode ?? Icons.account_balance_wallet.codePoint,
+       colorValue = colorValue ?? const Color(0xFF10B981).value;
+
+  IconData get iconData => IconData(iconCode, fontFamily: 'MaterialIcons');
+  Color get color => Color(colorValue);
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'name': name,
+      'type': type,
+      'balance': balance,
+      'iconCode': iconCode,
+      'colorValue': colorValue,
+    };
+  }
+
+  factory Account.fromJson(Map<String, dynamic> json) {
+    return Account(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      type: json['type'] as String,
+      balance: (json['balance'] as num?)?.toDouble() ?? 0.0,
+      iconCode: json['iconCode'] as int? ?? Icons.account_balance_wallet.codePoint,
+      colorValue: json['colorValue'] as int? ?? const Color(0xFF10B981).value,
+    );
+  }
+
+  Account copyWith({
+    String? id,
+    String? name,
+    String? type,
+    double? balance,
+    int? iconCode,
+    int? colorValue,
+  }) {
+    return Account(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      type: type ?? this.type,
+      balance: balance ?? this.balance,
+      iconCode: iconCode ?? this.iconCode,
+      colorValue: colorValue ?? this.colorValue,
+    );
+  }
+}
+
 class Islem {
   final String kategori;
   final double tutar;
@@ -1542,6 +3005,9 @@ class Islem {
   final DateTime tarih;
   final String? aciklama;
   final int iconCode; // IconData'nın codePoint değeri
+  final bool isRecurring; // Tekrarlayan işlem mi?
+  final String? imagePath; // Ekli resim yolu
+  final String accountId; // Hangi hesaba ait
 
   Islem({
     required this.kategori,
@@ -1550,6 +3016,9 @@ class Islem {
     required this.tarih,
     this.aciklama,
     int? iconCode,
+    this.isRecurring = false,
+    this.imagePath,
+    required this.accountId,
   }) : iconCode = iconCode ?? Icons.category.codePoint; // Varsayılan ikon
 
   // JSON'a dönüştürme
@@ -1561,6 +3030,9 @@ class Islem {
       'tarih': tarih.toIso8601String(),
       'aciklama': aciklama,
       'iconCode': iconCode,
+      'isRecurring': isRecurring,
+      'imagePath': imagePath,
+      'accountId': accountId,
     };
   }
 
@@ -1573,9 +3045,702 @@ class Islem {
       tarih: DateTime.parse(json['tarih'] as String),
       aciklama: json['aciklama'] as String?,
       iconCode: json['iconCode'] as int? ?? Icons.category.codePoint,
+      isRecurring: json['isRecurring'] as bool? ?? false,
+      imagePath: json['imagePath'] as String?,
+      accountId: json['accountId'] as String? ?? '', // Backward compatibility
     );
   }
 
   // IconData'yı codePoint'ten oluştur
   IconData get iconData => IconData(iconCode, fontFamily: 'MaterialIcons');
+}
+
+class DebtItem {
+  final String id;
+  final String personName;
+  final double amount;
+  final String type; // 'Lent' or 'Borrowed'
+  final DateTime dueDate;
+  final bool isPaid;
+
+  DebtItem({
+    required this.id,
+    required this.personName,
+    required this.amount,
+    required this.type,
+    required this.dueDate,
+    this.isPaid = false,
+  });
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'personName': personName,
+      'amount': amount,
+      'type': type,
+      'dueDate': dueDate.toIso8601String(),
+      'isPaid': isPaid,
+    };
+  }
+
+  factory DebtItem.fromJson(Map<String, dynamic> json) {
+    return DebtItem(
+      id: json['id'] as String,
+      personName: json['personName'] as String,
+      amount: (json['amount'] as num).toDouble(),
+      type: json['type'] as String,
+      dueDate: DateTime.parse(json['dueDate'] as String),
+      isPaid: json['isPaid'] as bool? ?? false,
+    );
+  }
+}
+
+// Filter Model
+class TransactionFilter {
+  String? searchQuery;
+  DateTime? startDate;
+  DateTime? endDate;
+  String? selectedCategory;
+  String? transactionType; // 'all', 'gelir', 'gider'
+  String? sortBy; // 'date_newest', 'date_oldest', 'amount_highest', 'amount_lowest'
+
+  TransactionFilter({
+    this.searchQuery,
+    this.startDate,
+    this.endDate,
+    this.selectedCategory,
+    this.transactionType = 'all',
+    this.sortBy = 'date_newest',
+  });
+}
+
+// Search Delegate
+class TransactionSearchDelegate extends SearchDelegate<List<Islem>> {
+  final List<Islem> islemler;
+  final Function(int) onEdit;
+  TransactionFilter _filter = TransactionFilter();
+
+  TransactionSearchDelegate({
+    required this.islemler,
+    required this.onEdit,
+  });
+
+  @override
+  List<Widget> buildActions(BuildContext context) {
+    return [
+      if (query.isNotEmpty)
+        IconButton(
+          icon: const Icon(Icons.clear),
+          onPressed: () {
+            query = '';
+            showResults(context);
+          },
+        ),
+      IconButton(
+        icon: const Icon(Icons.tune),
+        onPressed: () => _showFilterBottomSheet(context),
+        tooltip: 'Filtrele',
+      ),
+    ];
+  }
+
+  @override
+  Widget buildLeading(BuildContext context) {
+    return IconButton(
+      icon: const Icon(Icons.arrow_back),
+      onPressed: () => close(context, []),
+    );
+  }
+
+  @override
+  Widget buildResults(BuildContext context) {
+    _filter.searchQuery = query;
+    final filtered = _applyFilters();
+    return _buildResultsList(context, filtered);
+  }
+
+  @override
+  Widget buildSuggestions(BuildContext context) {
+    if (query.isEmpty) {
+      return _buildRecentSearches(context);
+    }
+    _filter.searchQuery = query;
+    final filtered = _applyFilters();
+    return _buildResultsList(context, filtered);
+  }
+
+  List<Islem> _applyFilters() {
+    List<Islem> filtered = List.from(islemler);
+
+    // Search query filter
+    if (_filter.searchQuery != null && _filter.searchQuery!.isNotEmpty) {
+      final query = _filter.searchQuery!.toLowerCase();
+      filtered = filtered.where((islem) {
+        final matchesTitle = islem.aciklama?.toLowerCase().contains(query) ?? false;
+        final matchesCategory = islem.kategori.toLowerCase().contains(query);
+        final matchesAmount = islem.tutar.toStringAsFixed(2).contains(query);
+        return matchesTitle || matchesCategory || matchesAmount;
+      }).toList();
+    }
+
+    // Date range filter
+    if (_filter.startDate != null) {
+      filtered = filtered.where((islem) => islem.tarih.isAfter(_filter.startDate!.subtract(const Duration(days: 1))) || 
+                                            islem.tarih.isAtSameMomentAs(_filter.startDate!)).toList();
+    }
+    if (_filter.endDate != null) {
+      filtered = filtered.where((islem) => islem.tarih.isBefore(_filter.endDate!.add(const Duration(days: 1))) || 
+                                            islem.tarih.isAtSameMomentAs(_filter.endDate!)).toList();
+    }
+
+    // Category filter
+    if (_filter.selectedCategory != null && _filter.selectedCategory!.isNotEmpty) {
+      filtered = filtered.where((islem) => islem.kategori == _filter.selectedCategory).toList();
+    }
+
+    // Transaction type filter
+    if (_filter.transactionType != null && _filter.transactionType != 'all') {
+      filtered = filtered.where((islem) => islem.tip == _filter.transactionType).toList();
+    }
+
+    // Sort
+    switch (_filter.sortBy) {
+      case 'date_oldest':
+        filtered.sort((a, b) => a.tarih.compareTo(b.tarih));
+        break;
+      case 'amount_highest':
+        filtered.sort((a, b) => b.tutar.compareTo(a.tutar));
+        break;
+      case 'amount_lowest':
+        filtered.sort((a, b) => a.tutar.compareTo(b.tutar));
+        break;
+      case 'date_newest':
+      default:
+        filtered.sort((a, b) => b.tarih.compareTo(a.tarih));
+        break;
+    }
+
+    return filtered;
+  }
+
+  Widget _buildResultsList(BuildContext context, List<Islem> filtered) {
+    final theme = Theme.of(context);
+    final totalAmount = filtered.fold(0.0, (sum, islem) => 
+      sum + (islem.tip == 'gelir' ? islem.tutar : -islem.tutar));
+
+    if (filtered.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.search_off,
+              size: 80,
+              color: theme.colorScheme.onSurface.withOpacity(0.3),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              'Sonuç bulunamadı',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+                color: theme.colorScheme.onSurface,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Farklı arama terimleri deneyin',
+              style: TextStyle(
+                fontSize: 15,
+                color: theme.colorScheme.onSurface.withOpacity(0.6),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        // Total Amount Summary
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: Colors.grey[200]!,
+              width: 1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Arama Sonucu Toplam',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurface.withOpacity(0.6),
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '₺${totalAmount.toStringAsFixed(2)}',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: totalAmount >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${filtered.length} işlem bulundu',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurface.withOpacity(0.5),
+                ),
+              ),
+            ],
+          ),
+        ),
+        // Results List
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: filtered.length,
+            itemBuilder: (context, index) {
+              final islem = filtered[index];
+              final originalIndex = islemler.indexOf(islem);
+              
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: Colors.grey[200]!,
+                    width: 1,
+                  ),
+                ),
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  leading: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: islem.tip == 'gelir' 
+                          ? const Color(0xFF10B981).withOpacity(0.1)
+                          : const Color(0xFFEF4444).withOpacity(0.1),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      islem.iconData,
+                      color: islem.tip == 'gelir' 
+                          ? const Color(0xFF10B981)
+                          : const Color(0xFFEF4444),
+                      size: 20,
+                    ),
+                  ),
+                  title: Text(
+                    islem.kategori,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: theme.colorScheme.onSurface,
+                    ),
+                  ),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (islem.aciklama != null && islem.aciklama!.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            islem.aciklama!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurface.withOpacity(0.6),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      const SizedBox(height: 2),
+                      Text(
+                        DateFormat('d MMMM yyyy, HH:mm', 'tr_TR').format(islem.tarih),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurface.withOpacity(0.5),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                  trailing: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        '${islem.tip == 'gelir' ? '+' : '-'}₺${islem.tutar.toStringAsFixed(2)}',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: islem.tip == 'gelir' 
+                              ? const Color(0xFF10B981)
+                              : const Color(0xFFEF4444),
+                        ),
+                      ),
+                      if (islem.imagePath != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Icon(
+                            Icons.attach_file,
+                            color: theme.colorScheme.primary,
+                            size: 14,
+                          ),
+                        ),
+                    ],
+                  ),
+                  onTap: () {
+                    if (originalIndex != -1) {
+                      Navigator.pop(context);
+                      onEdit(originalIndex);
+                    }
+                  },
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRecentSearches(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            Icons.search,
+            size: 80,
+            color: theme.colorScheme.onSurface.withOpacity(0.3),
+          ),
+          const SizedBox(height: 20),
+          Text(
+            'İşlem Ara',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w600,
+              color: theme.colorScheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Başlık, kategori veya tutar ile arayın',
+            style: TextStyle(
+              fontSize: 15,
+              color: theme.colorScheme.onSurface.withOpacity(0.6),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showFilterBottomSheet(BuildContext context) {
+    final theme = Theme.of(context);
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => Container(
+          height: MediaQuery.of(context).size.height * 0.8,
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            children: [
+              // Handle bar
+              Container(
+                margin: const EdgeInsets.only(top: 12),
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.onSurface.withOpacity(0.3),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              // Header
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Filtrele',
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        setState(() {
+                          _filter = TransactionFilter();
+                        });
+                        showResults(context);
+                        Navigator.pop(context);
+                      },
+                      child: Text(
+                        'Temizle',
+                        style: TextStyle(color: theme.colorScheme.primary),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Date Range
+                      Text(
+                        'Tarih Aralığı',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () async {
+                                final date = await showDatePicker(
+                                  context: context,
+                                  initialDate: _filter.startDate ?? DateTime.now(),
+                                  firstDate: DateTime(2000),
+                                  lastDate: DateTime.now(),
+                                  locale: const Locale('tr', 'TR'),
+                                );
+                                if (date != null) {
+                                  setState(() {
+                                    _filter.startDate = date;
+                                  });
+                                  showResults(context);
+                                }
+                              },
+                              icon: const Icon(Icons.calendar_today, size: 18),
+                              label: Text(
+                                _filter.startDate != null
+                                    ? DateFormat('d MMM yyyy', 'tr_TR').format(_filter.startDate!)
+                                    : 'Başlangıç Tarihi',
+                                style: TextStyle(
+                                  color: theme.colorScheme.onSurface,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () async {
+                                final date = await showDatePicker(
+                                  context: context,
+                                  initialDate: _filter.endDate ?? DateTime.now(),
+                                  firstDate: _filter.startDate ?? DateTime(2000),
+                                  lastDate: DateTime.now(),
+                                  locale: const Locale('tr', 'TR'),
+                                );
+                                if (date != null) {
+                                  setState(() {
+                                    _filter.endDate = date;
+                                  });
+                                  showResults(context);
+                                }
+                              },
+                              icon: const Icon(Icons.calendar_today, size: 18),
+                              label: Text(
+                                _filter.endDate != null
+                                    ? DateFormat('d MMM yyyy', 'tr_TR').format(_filter.endDate!)
+                                    : 'Bitiş Tarihi',
+                                style: TextStyle(
+                                  color: theme.colorScheme.onSurface,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 24),
+                      // Category Filter
+                      Text(
+                        'Kategori',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _buildCategoryChip(context, null, 'Tümü', setState),
+                          ...islemler.map((islem) => islem.kategori).toSet().map((category) =>
+                            _buildCategoryChip(context, category, category, setState),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 24),
+                      // Transaction Type
+                      Text(
+                        'İşlem Tipi',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _buildTypeChip(context, 'all', 'Tümü', setState),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _buildTypeChip(context, 'gelir', 'Gelir', setState),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _buildTypeChip(context, 'gider', 'Gider', setState),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 24),
+                      // Sort By
+                      Text(
+                        'Sırala',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _buildSortChip(context, 'date_newest', 'Tarih (Yeni)', setState),
+                          _buildSortChip(context, 'date_oldest', 'Tarih (Eski)', setState),
+                          _buildSortChip(context, 'amount_highest', 'Tutar (Yüksek)', setState),
+                          _buildSortChip(context, 'amount_lowest', 'Tutar (Düşük)', setState),
+                        ],
+                      ),
+                      const SizedBox(height: 24),
+                    ],
+                  ),
+                ),
+              ),
+              // Apply Button
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () {
+                      showResults(context);
+                      Navigator.pop(context);
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: theme.colorScheme.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: const Text(
+                      'Filtreleri Uygula',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCategoryChip(BuildContext context, String? category, String label, StateSetter setState) {
+    final theme = Theme.of(context);
+    final isSelected = _filter.selectedCategory == category;
+    return FilterChip(
+      label: Text(label),
+      selected: isSelected,
+      onSelected: (selected) {
+        setState(() {
+          _filter.selectedCategory = selected ? category : null;
+        });
+      },
+      selectedColor: theme.colorScheme.primary.withOpacity(0.2),
+      checkmarkColor: theme.colorScheme.primary,
+      labelStyle: TextStyle(
+        color: isSelected ? theme.colorScheme.primary : theme.colorScheme.onSurface,
+        fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+      ),
+    );
+  }
+
+  Widget _buildTypeChip(BuildContext context, String type, String label, StateSetter setState) {
+    final theme = Theme.of(context);
+    final isSelected = _filter.transactionType == type;
+    return ChoiceChip(
+      label: Text(label),
+      selected: isSelected,
+      onSelected: (selected) {
+        setState(() {
+          _filter.transactionType = type;
+        });
+      },
+      selectedColor: theme.colorScheme.primary.withOpacity(0.2),
+      labelStyle: TextStyle(
+        color: isSelected ? theme.colorScheme.primary : theme.colorScheme.onSurface,
+        fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+      ),
+    );
+  }
+
+  Widget _buildSortChip(BuildContext context, String sortBy, String label, StateSetter setState) {
+    final theme = Theme.of(context);
+    final isSelected = _filter.sortBy == sortBy;
+    return FilterChip(
+      label: Text(label),
+      selected: isSelected,
+      onSelected: (selected) {
+        setState(() {
+          _filter.sortBy = sortBy;
+        });
+      },
+      selectedColor: theme.colorScheme.primary.withOpacity(0.2),
+      checkmarkColor: theme.colorScheme.primary,
+      labelStyle: TextStyle(
+        color: isSelected ? theme.colorScheme.primary : theme.colorScheme.onSurface,
+        fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+      ),
+    );
+  }
 }
