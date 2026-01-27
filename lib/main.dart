@@ -11,6 +11,7 @@ import 'dart:io';
 import 'statistics_page.dart';
 import 'services/export_service.dart';
 import 'debt_page.dart';
+import 'pages/settings_page.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -21,7 +22,8 @@ void main() async {
   await Hive.openBox('budgets'); // Bütçe limitleri için
   await Hive.openBox('debts'); // Borç ve alacaklar için
   await Hive.openBox('settings'); // Ayarlar için
-  await Hive.openBox('accounts'); // Hesaplar için 
+  await Hive.openBox('accounts'); // Hesaplar için
+  await Hive.openBox('categories'); // Kategoriler için 
   
   // 2. Tarih Formatını Başlat (Kırmızı hatayı çözen kısım)
   await initializeDateFormatting('tr_TR', null);
@@ -285,13 +287,15 @@ class AnaSayfa extends StatefulWidget {
 class _AnaSayfaState extends State<AnaSayfa> {
   List<Islem> islemler = [];
   List<Account> accounts = [];
+  List<CategoryItem> categories = []; // Dynamic categories from Hive
   bool _yukleniyor = true;
   int _selectedIndex = 0; // BottomNavigationBar için
   bool _exporting = false; // Export işlemi için loading durumu
   late Box _accountsBox;
+  late Box _categoriesBox;
   
-  // Gelir Kategorileri
-  final List<Map<String, dynamic>> gelirKategorileri = [
+  // Hardcoded default categories (for migration only)
+  final List<Map<String, dynamic>> _defaultGelirKategorileri = [
     {'isim': 'Maaş', 'ikon': Icons.attach_money, 'tip': 'gelir'},
     {'isim': 'Ek İş', 'ikon': Icons.work, 'tip': 'gelir'},
     {'isim': 'Yatırım', 'ikon': Icons.trending_up, 'tip': 'gelir'},
@@ -300,8 +304,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
     {'isim': 'Diğer', 'ikon': Icons.add_circle, 'tip': 'gelir'},
   ];
 
-  // Gider Kategorileri
-  final List<Map<String, dynamic>> giderKategorileri = [
+  final List<Map<String, dynamic>> _defaultGiderKategorileri = [
     {'isim': 'Gıda', 'ikon': Icons.restaurant, 'tip': 'gider'},
     {'isim': 'Ulaşım', 'ikon': Icons.directions_bus, 'tip': 'gider'},
     {'isim': 'Market', 'ikon': Icons.shopping_cart, 'tip': 'gider'},
@@ -315,6 +318,29 @@ class _AnaSayfaState extends State<AnaSayfa> {
     {'isim': 'Kira', 'ikon': Icons.home, 'tip': 'gider'},
     {'isim': 'Diğer', 'ikon': Icons.category, 'tip': 'gider'},
   ];
+
+  // Dynamic getters for categories from Hive
+  List<Map<String, dynamic>> get gelirKategorileri {
+    return categories
+        .where((cat) => cat.type == 'gelir')
+        .map((cat) => {
+              'isim': cat.name,
+              'ikon': cat.iconData,
+              'tip': cat.type,
+            })
+        .toList();
+  }
+
+  List<Map<String, dynamic>> get giderKategorileri {
+    return categories
+        .where((cat) => cat.type == 'gider')
+        .map((cat) => {
+              'isim': cat.name,
+              'ikon': cat.iconData,
+              'tip': cat.type,
+            })
+        .toList();
+  }
 
   // Tüm kategoriler (geriye uyumluluk için)
   List<Map<String, dynamic>> get kategoriler => [
@@ -694,17 +720,32 @@ class _AnaSayfaState extends State<AnaSayfa> {
       final prefs = await SharedPreferences.getInstance();
       final veriString = prefs.getString('islemler');
       
-      if (veriString != null && veriString.isNotEmpty) {
-        final List<dynamic> decodedList = json.decode(veriString);
-        setState(() {
-          islemler = decodedList
-              .map((item) => Islem.fromJson(item as Map<String, dynamic>))
-              .toList();
-        });
-      }
+      setState(() {
+        if (veriString != null && veriString.isNotEmpty) {
+          try {
+            final List<dynamic> decodedList = json.decode(veriString);
+            islemler = decodedList
+                .map((item) {
+                  // Convert Map<dynamic, dynamic> to Map<String, dynamic> safely
+                  final accountMap = item is Map ? Map<String, dynamic>.from(item) : item as Map<String, dynamic>;
+                  return Islem.fromJson(accountMap);
+                })
+                .toList();
+          } catch (e) {
+            debugPrint('JSON decode hatası: $e');
+            islemler = []; // Hata durumunda boş liste
+          }
+        } else {
+          // Veri yoksa veya null ise boş liste yap
+          islemler = [];
+        }
+      });
     } catch (e) {
       // Hata durumunda boş liste ile devam et
       debugPrint('Veri yükleme hatası: $e');
+      setState(() {
+        islemler = [];
+      });
     } finally {
       setState(() {
         _yukleniyor = false;
@@ -803,7 +844,9 @@ class _AnaSayfaState extends State<AnaSayfa> {
   void initState() {
     super.initState();
     _accountsBox = Hive.box('accounts');
+    _categoriesBox = Hive.box('categories');
     _initializeAccounts();
+    _initializeCategories(); // Initialize categories from hardcoded lists
     _verileriYukle().then((_) {
       // Veriler yüklendikten sonra tekrarlayan işlemleri kontrol et
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -818,29 +861,87 @@ class _AnaSayfaState extends State<AnaSayfa> {
     try {
       final existingAccounts = _accountsBox.values.toList();
       
-      if (existingAccounts.isEmpty) {
-        // Varsayılan hesapları oluştur - En az bir hesap olmalı
-        final defaultCashAccount = Account(
+      // Mevcut hesap ID'lerini kontrol et
+      final existingAccountIds = <String>{};
+      for (var accountData in existingAccounts) {
+        try {
+          final accountMap = accountData is Map ? Map<String, dynamic>.from(accountData) : accountData as Map<String, dynamic>;
+          existingAccountIds.add(accountMap['id'] as String);
+        } catch (e) {
+          debugPrint('Hesap ID okuma hatası: $e');
+        }
+      }
+      
+      // Varsayılan hesapları tanımla
+      final defaultAccounts = [
+        Account(
           id: 'default_cash',
           name: 'Nakit',
           type: 'Cash',
           balance: 0.0,
           iconCode: Icons.account_balance_wallet.codePoint,
           colorValue: const Color(0xFF10B981).value, // Green
-        );
-        
-        // Önce varsayılan Nakit hesabını oluştur
-        await _accountsBox.put(defaultCashAccount.id, defaultCashAccount.toJson());
-        
-        // Diğer varsayılan hesapları da oluştur
+        ),
+        Account(
+          id: 'credit_1',
+          name: 'Kredi Kartı',
+          type: 'CreditCard',
+          balance: 0.0,
+          iconCode: Icons.credit_card.codePoint,
+          colorValue: const Color(0xFFEF4444).value, // Red
+        ),
+        Account(
+          id: 'bank_1',
+          name: 'Banka Hesabı',
+          type: 'Bank',
+          balance: 0.0,
+          iconCode: Icons.account_balance.codePoint,
+          colorValue: FinansAppColors.primaryIndigo.value, // Indigo
+        ),
+      ];
+
+      // Eksik hesapları ekle
+      bool accountsAdded = false;
+      for (var account in defaultAccounts) {
+        if (!existingAccountIds.contains(account.id)) {
+          await _accountsBox.put(account.id, account.toJson());
+          accountsAdded = true;
+        }
+      }
+
+      // Hesapları yükle
+      _loadAccounts();
+      
+      // Eğer hala hesap yoksa, tüm varsayılan hesapları oluştur
+      if (accounts.isEmpty) {
+        for (var account in defaultAccounts) {
+          await _accountsBox.put(account.id, account.toJson());
+        }
+        _loadAccounts();
+      } else if (accountsAdded) {
+        // Yeni hesaplar eklendiyse, bakiyeleri güncelle
+        _updateAccountBalances();
+      }
+    } catch (e) {
+      debugPrint('Hesap başlatma hatası: $e');
+      // Hata durumunda bile tüm varsayılan hesapları oluşturmaya çalış
+      try {
         final defaultAccounts = [
+          Account(
+            id: 'default_cash',
+            name: 'Nakit',
+            type: 'Cash',
+            balance: 0.0,
+            iconCode: Icons.account_balance_wallet.codePoint,
+            colorValue: const Color(0xFF10B981).value,
+          ),
           Account(
             id: 'credit_1',
             name: 'Kredi Kartı',
             type: 'CreditCard',
             balance: 0.0,
             iconCode: Icons.credit_card.codePoint,
-            colorValue: const Color(0xFFEF4444).value, // Red
+            colorValue: const Color(0xFFEF4444).value,
           ),
           Account(
             id: 'bank_1',
@@ -848,44 +949,13 @@ class _AnaSayfaState extends State<AnaSayfa> {
             type: 'Bank',
             balance: 0.0,
             iconCode: Icons.account_balance.codePoint,
-            colorValue: FinansAppColors.primaryIndigo.value, // Indigo
+            colorValue: FinansAppColors.primaryIndigo.value,
           ),
         ];
-
+        
         for (var account in defaultAccounts) {
           await _accountsBox.put(account.id, account.toJson());
         }
-      }
-
-      // Hesapları yükle
-      _loadAccounts();
-      
-      // Eğer hala hesap yoksa, zorunlu olarak varsayılan hesabı oluştur
-      if (accounts.isEmpty) {
-        final emergencyAccount = Account(
-          id: 'default_cash',
-          name: 'Nakit',
-          type: 'Cash',
-          balance: 0.0,
-          iconCode: Icons.account_balance_wallet.codePoint,
-          colorValue: const Color(0xFF10B981).value,
-        );
-        await _accountsBox.put(emergencyAccount.id, emergencyAccount.toJson());
-        _loadAccounts();
-      }
-    } catch (e) {
-      debugPrint('Hesap başlatma hatası: $e');
-      // Hata durumunda bile varsayılan hesabı oluşturmaya çalış
-      try {
-        final emergencyAccount = Account(
-          id: 'default_cash',
-          name: 'Nakit',
-          type: 'Cash',
-          balance: 0.0,
-          iconCode: Icons.account_balance_wallet.codePoint,
-          colorValue: const Color(0xFF10B981).value,
-        );
-        await _accountsBox.put(emergencyAccount.id, emergencyAccount.toJson());
         _loadAccounts();
       } catch (e2) {
         debugPrint('Acil durum hesap oluşturma hatası: $e2');
@@ -908,6 +978,61 @@ class _AnaSayfaState extends State<AnaSayfa> {
       });
     } catch (e) {
       debugPrint('Hesap yükleme hatası: $e');
+    }
+  }
+
+  // Kategorileri başlat (migration logic)
+  Future<void> _initializeCategories() async {
+    try {
+      final existingCategories = _categoriesBox.values.toList();
+      
+      if (existingCategories.isEmpty) {
+        // Migrate from hardcoded lists
+        final allDefaultCategories = [
+          ..._defaultGelirKategorileri,
+          ..._defaultGiderKategorileri,
+        ];
+        
+        for (var catData in allDefaultCategories) {
+          final category = CategoryItem(
+            id: '${catData['tip']}_${catData['isim'].toString().toLowerCase().replaceAll(' ', '_')}',
+            name: catData['isim'] as String,
+            type: catData['tip'] as String,
+            iconCode: (catData['ikon'] as IconData).codePoint,
+            colorValue: FinansAppColors.primaryIndigo.value,
+          );
+          await _categoriesBox.put(category.id, category.toJson());
+        }
+      }
+      
+      // Load categories
+      _loadCategories();
+    } catch (e) {
+      debugPrint('Kategori başlatma hatası: $e');
+      // Fallback: try to load existing categories
+      _loadCategories();
+    }
+  }
+
+  // Kategorileri yükle
+  void _loadCategories() {
+    try {
+      final categoriesList = _categoriesBox.values.toList();
+      setState(() {
+        categories = categoriesList
+            .map((item) {
+              // Convert Map<dynamic, dynamic> to Map<String, dynamic> safely
+              final categoryMap = item is Map ? Map<String, dynamic>.from(item) : item as Map<String, dynamic>;
+              return CategoryItem.fromJson(categoryMap);
+            })
+            .toList();
+      });
+    } catch (e) {
+      debugPrint('Kategori yükleme hatası: $e');
+      // Fallback to empty list
+      setState(() {
+        categories = [];
+      });
     }
   }
 
@@ -1011,6 +1136,13 @@ class _AnaSayfaState extends State<AnaSayfa> {
   Widget _buildHomePage() {
     final theme = Theme.of(context);
     final toplamVarlik = accounts.fold(0.0, (sum, account) => sum + account.balance);
+    
+    // Eksik hesapları kontrol et ve ekle (her sayfa görüntülendiğinde)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _initializeAccounts();
+      }
+    });
 
     return Column(
       children: [
@@ -1206,6 +1338,28 @@ class _AnaSayfaState extends State<AnaSayfa> {
         iconTheme: IconThemeData(color: theme.colorScheme.onSurface),
         actions: [
           if (_selectedIndex == 0 && !_yukleniyor) ...[
+            IconButton(
+              icon: const Icon(Icons.settings),
+              onPressed: () async {
+                final bool? shouldRefresh = await Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const SettingsPage(),
+                  ),
+                );
+                if (shouldRefresh == true && mounted) {
+                  _verileriYukle();
+                  _loadAccounts();
+                  _loadCategories(); // Reload categories in case they were changed
+                } else if (mounted) {
+                  // Always reload categories when returning from settings
+                  // (in case user navigated to CategoryPage)
+                  _loadCategories();
+                }
+              },
+              tooltip: 'Ayarlar',
+              color: theme.colorScheme.primary,
+            ),
             IconButton(
               icon: const Icon(Icons.search),
               onPressed: () => _showSearch(context),
@@ -1448,9 +1602,9 @@ class _AnaSayfaState extends State<AnaSayfa> {
   }
 
   void _islemEkleDialog(BuildContext context) async {
-    // CRITICAL FIX: Check Hive box directly and create default account BEFORE showing dialog
+    // CRITICAL FIX: Check Hive box directly and create default accounts BEFORE showing dialog
     if (_accountsBox.isEmpty) {
-      // Immediately create default account
+      // Immediately create all default accounts
       final defaultCashAccount = Account(
         id: 'default_cash',
         name: 'Nakit',
@@ -1460,8 +1614,28 @@ class _AnaSayfaState extends State<AnaSayfa> {
         colorValue: const Color(0xFF10B981).value, // Green
       );
       
-      // Save to Hive box synchronously
+      final defaultCreditAccount = Account(
+        id: 'credit_1',
+        name: 'Kredi Kartı',
+        type: 'CreditCard',
+        balance: 0.0,
+        iconCode: Icons.credit_card.codePoint,
+        colorValue: const Color(0xFFEF4444).value, // Red
+      );
+      
+      final defaultBankAccount = Account(
+        id: 'bank_1',
+        name: 'Banka Hesabı',
+        type: 'Bank',
+        balance: 0.0,
+        iconCode: Icons.account_balance.codePoint,
+        colorValue: FinansAppColors.primaryIndigo.value, // Indigo
+      );
+      
+      // Save all accounts to Hive box synchronously
       await _accountsBox.put(defaultCashAccount.id, defaultCashAccount.toJson());
+      await _accountsBox.put(defaultCreditAccount.id, defaultCreditAccount.toJson());
+      await _accountsBox.put(defaultBankAccount.id, defaultBankAccount.toJson());
       
       // Reload accounts list
       _loadAccounts();
@@ -1663,10 +1837,10 @@ class _AnaSayfaState extends State<AnaSayfa> {
                   secilenTipIndex == 0 ? Colors.green : Colors.red,
                 ),
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
 
-              // Hesap Seçimi (Add Dialog) - ZORUNLU ALAN - ABOVE Amount Field
-              // Ensure accounts list is populated from Hive box
+              // Kompakt Input Alanları - Hesap, Tutar ve Açıklama
+              // Hesap Seçimi (Kompakt)
               Builder(
                 builder: (context) {
                   // Reload accounts if empty
@@ -1705,73 +1879,90 @@ class _AnaSayfaState extends State<AnaSayfa> {
                     selectedAccountId = safeSelectedAccountId;
                   }
                   
-                  return DropdownButtonFormField<String>(
-                    value: safeSelectedAccountId,
-                      decoration: InputDecoration(
-                        labelText: 'Hesap Seçin *',
-                        hintText: 'Lütfen bir hesap seçin',
-                        prefixIcon: const Icon(Icons.account_balance_wallet),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        filled: true,
-                        fillColor: Colors.grey[50],
-                      ),
-                      items: accountList.map((account) {
-                        return DropdownMenuItem<String>(
-                          value: account.id,
-                          child: Row(
-                            children: [
-                              Icon(account.iconData, color: account.color, size: 20),
-                              const SizedBox(width: 12),
-                              Text(account.name),
-                            ],
+                  return Column(
+                    children: [
+                      // Hesap ve Tutar yan yana (Kompakt)
+                      Row(
+                        children: [
+                          Expanded(
+                            flex: 2,
+                            child: DropdownButtonFormField<String>(
+                              value: safeSelectedAccountId,
+                              decoration: InputDecoration(
+                                labelText: 'Hesap *',
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                                prefixIcon: const Icon(Icons.account_balance_wallet, size: 20),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                filled: true,
+                                fillColor: Colors.grey[50],
+                              ),
+                              items: accountList.map((account) {
+                                return DropdownMenuItem<String>(
+                                  value: account.id,
+                                  child: Row(
+                                    children: [
+                                      Icon(account.iconData, color: account.color, size: 18),
+                                      const SizedBox(width: 8),
+                                      Text(account.name, style: const TextStyle(fontSize: 14)),
+                                    ],
+                                  ),
+                                );
+                              }).toList(),
+                              onChanged: (value) {
+                                setModalState(() {
+                                  selectedAccountId = value ?? safeSelectedAccountId;
+                                });
+                              },
+                            ),
                           ),
-                        );
-                      }).toList(),
-                      onChanged: (value) {
-                        setModalState(() {
-                          selectedAccountId = value ?? safeSelectedAccountId;
-                        });
-                      },
-                    );
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                // Tutar Input
-                TextField(
-                  controller: tutarController,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(
-                    labelText: 'Tutar (₺)',
-                    prefixIcon: const Icon(Icons.currency_lira),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    filled: true,
-                    fillColor: Colors.grey[50],
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // Açıklama Input (opsiyonel)
-                TextField(
-                  controller: aciklamaController,
-                  decoration: InputDecoration(
-                    labelText: 'Açıklama (opsiyonel)',
-                    prefixIcon: const Icon(Icons.description),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    filled: true,
-                    fillColor: Colors.grey[50],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                
-                // Fiş/Fotoğraf Ekle Butonu
-                Container(
+                          const SizedBox(width: 12),
+                          Expanded(
+                            flex: 2,
+                            child: TextField(
+                              controller: tutarController,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              decoration: InputDecoration(
+                                labelText: 'Tutar (₺)',
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                                prefixIcon: const Icon(Icons.currency_lira, size: 20),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                filled: true,
+                                fillColor: Colors.grey[50],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      // Açıklama (Kompakt)
+                      TextField(
+                        controller: aciklamaController,
+                        decoration: InputDecoration(
+                          labelText: 'Açıklama (opsiyonel)',
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                          prefixIcon: const Icon(Icons.description, size: 20),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          filled: true,
+                          fillColor: Colors.grey[50],
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+              
+              // Fiş/Fotoğraf Ekle Butonu
+              Container(
                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
                   decoration: BoxDecoration(
                     color: Colors.grey[50],
@@ -1851,66 +2042,66 @@ class _AnaSayfaState extends State<AnaSayfa> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 16),
-                
-                // Her Ay Tekrarla Switch
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.grey[50],
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.repeat,
-                            color: isRecurring ? FinansAppColors.primaryIndigo : Colors.grey[600],
-                            size: 20,
-                          ),
-                          const SizedBox(width: 12),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Her Ay Tekrarla',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                  color: FinansAppColors.textDark,
-                                ),
-                              ),
-                              Text(
-                                'Bu işlem her ay otomatik eklenecek',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: FinansAppColors.textGray,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      Switch(
-                        value: isRecurring,
-                        onChanged: (value) {
-                          setModalState(() {
-                            isRecurring = value;
-                          });
-                        },
-                        activeColor: FinansAppColors.primaryIndigo,
-                      ),
-                    ],
-                  ),
+              const SizedBox(height: 12),
+              
+              // Her Ay Tekrarla Switch
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Colors.grey[50],
+                  borderRadius: BorderRadius.circular(12),
                 ),
-                const SizedBox(height: 24),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.repeat,
+                          color: isRecurring ? FinansAppColors.primaryIndigo : Colors.grey[600],
+                          size: 20,
+                        ),
+                        const SizedBox(width: 12),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Her Ay Tekrarla',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                                color: FinansAppColors.textDark,
+                              ),
+                            ),
+                            Text(
+                              'Bu işlem her ay otomatik eklenecek',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: FinansAppColors.textGray,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    Switch(
+                      value: isRecurring,
+                      onChanged: (value) {
+                        setModalState(() {
+                          isRecurring = value;
+                        });
+                      },
+                      activeColor: FinansAppColors.primaryIndigo,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
 
-                // Kaydet Butonu
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
+              // Kaydet Butonu
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
                     onPressed: () async {
                       // Form Validation
                       if (secilenKategori == null || secilenIconCode == null) {
@@ -1940,7 +2131,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
                       
                       // If no account selected or accounts list is empty, get from Hive box directly
                       if (finalAccountId == null || finalAccountId.isEmpty || _accountsBox.isEmpty) {
-                        // Silently create default account if box is empty
+                        // Silently create all default accounts if box is empty
                         if (_accountsBox.isEmpty) {
                           final defaultCashAccount = Account(
                             id: 'default_cash',
@@ -1950,7 +2141,28 @@ class _AnaSayfaState extends State<AnaSayfa> {
                             iconCode: Icons.account_balance_wallet.codePoint,
                             colorValue: const Color(0xFF10B981).value,
                           );
+                          
+                          final defaultCreditAccount = Account(
+                            id: 'credit_1',
+                            name: 'Kredi Kartı',
+                            type: 'CreditCard',
+                            balance: 0.0,
+                            iconCode: Icons.credit_card.codePoint,
+                            colorValue: const Color(0xFFEF4444).value,
+                          );
+                          
+                          final defaultBankAccount = Account(
+                            id: 'bank_1',
+                            name: 'Banka Hesabı',
+                            type: 'Bank',
+                            balance: 0.0,
+                            iconCode: Icons.account_balance.codePoint,
+                            colorValue: FinansAppColors.primaryIndigo.value,
+                          );
+                          
                           await _accountsBox.put(defaultCashAccount.id, defaultCashAccount.toJson());
+                          await _accountsBox.put(defaultCreditAccount.id, defaultCreditAccount.toJson());
+                          await _accountsBox.put(defaultBankAccount.id, defaultBankAccount.toJson());
                           _loadAccounts();
                         }
                         
@@ -2527,12 +2739,12 @@ class _AnaSayfaState extends State<AnaSayfa> {
     MaterialColor tipRengi,
   ) {
     return GridView.builder(
-      padding: const EdgeInsets.all(8),
+      padding: const EdgeInsets.all(12),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 4,
-        crossAxisSpacing: 12,
-        mainAxisSpacing: 12,
-        childAspectRatio: 0.85,
+        crossAxisSpacing: 14,
+        mainAxisSpacing: 14,
+        childAspectRatio: 0.75, // Daha yüksek butonlar için küçültüldü
       ),
       itemCount: kategoriler.length,
       itemBuilder: (context, index) {
@@ -2557,7 +2769,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Container(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
                     color: secili ? tipRengi[400] : Colors.white,
                     shape: BoxShape.circle,
@@ -2565,15 +2777,15 @@ class _AnaSayfaState extends State<AnaSayfa> {
                   child: Icon(
                     icon,
                     color: secili ? Colors.white : Colors.grey[700],
-                    size: 28,
+                    size: 32, // İkon boyutu artırıldı
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 Text(
                   kategoriAdi,
                   style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: secili ? FontWeight.bold : FontWeight.normal,
+                    fontSize: 13,
+                    fontWeight: secili ? FontWeight.w600 : FontWeight.w500,
                     color: secili ? tipRengi[700] : Colors.grey[700],
                   ),
                   textAlign: TextAlign.center,
@@ -3308,6 +3520,73 @@ class Account {
       name: name ?? this.name,
       type: type ?? this.type,
       balance: balance ?? this.balance,
+      iconCode: iconCode ?? this.iconCode,
+      colorValue: colorValue ?? this.colorValue,
+    );
+  }
+}
+
+// Category Model for Hive Storage
+class CategoryItem {
+  final String id;
+  final String name;
+  final String type; // 'gelir' or 'gider'
+  final int iconCode;
+  final int colorValue; // Color value as int
+
+  CategoryItem({
+    required this.id,
+    required this.name,
+    required this.type,
+    int? iconCode,
+    int? colorValue,
+  }) : iconCode = iconCode ?? Icons.category.codePoint,
+       colorValue = colorValue ?? FinansAppColors.primaryIndigo.value;
+
+  IconData get iconData {
+    try {
+      return IconData(iconCode, fontFamily: 'MaterialIcons');
+    } catch (e) {
+      // Fallback to default icon if invalid
+      return Icons.category;
+    }
+  }
+  
+  Color get color => Color(colorValue);
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'name': name,
+      'type': type,
+      'iconCode': iconCode,
+      'colorValue': colorValue,
+    };
+  }
+
+  factory CategoryItem.fromJson(Map<dynamic, dynamic> json) {
+    // Convert Map<dynamic, dynamic> to Map<String, dynamic> safely
+    final safeJson = Map<String, dynamic>.from(json);
+    return CategoryItem(
+      id: safeJson['id'] as String,
+      name: safeJson['name'] as String,
+      type: safeJson['type'] as String,
+      iconCode: safeJson['iconCode'] as int? ?? Icons.category.codePoint,
+      colorValue: safeJson['colorValue'] as int? ?? FinansAppColors.primaryIndigo.value,
+    );
+  }
+
+  CategoryItem copyWith({
+    String? id,
+    String? name,
+    String? type,
+    int? iconCode,
+    int? colorValue,
+  }) {
+    return CategoryItem(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      type: type ?? this.type,
       iconCode: iconCode ?? this.iconCode,
       colorValue: colorValue ?? this.colorValue,
     );
