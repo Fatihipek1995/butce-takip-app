@@ -819,16 +819,21 @@ class _AnaSayfaState extends State<AnaSayfa> {
       final existingAccounts = _accountsBox.values.toList();
       
       if (existingAccounts.isEmpty) {
-        // Varsayılan hesapları oluştur
+        // Varsayılan hesapları oluştur - En az bir hesap olmalı
+        final defaultCashAccount = Account(
+          id: 'default_cash',
+          name: 'Nakit',
+          type: 'Cash',
+          balance: 0.0,
+          iconCode: Icons.account_balance_wallet.codePoint,
+          colorValue: const Color(0xFF10B981).value, // Green
+        );
+        
+        // Önce varsayılan Nakit hesabını oluştur
+        await _accountsBox.put(defaultCashAccount.id, defaultCashAccount.toJson());
+        
+        // Diğer varsayılan hesapları da oluştur
         final defaultAccounts = [
-          Account(
-            id: 'cash_1',
-            name: 'Nakit',
-            type: 'Cash',
-            balance: 0.0,
-            iconCode: Icons.account_balance_wallet.codePoint,
-            colorValue: const Color(0xFF10B981).value, // Green
-          ),
           Account(
             id: 'credit_1',
             name: 'Kredi Kartı',
@@ -854,8 +859,37 @@ class _AnaSayfaState extends State<AnaSayfa> {
 
       // Hesapları yükle
       _loadAccounts();
+      
+      // Eğer hala hesap yoksa, zorunlu olarak varsayılan hesabı oluştur
+      if (accounts.isEmpty) {
+        final emergencyAccount = Account(
+          id: 'default_cash',
+          name: 'Nakit',
+          type: 'Cash',
+          balance: 0.0,
+          iconCode: Icons.account_balance_wallet.codePoint,
+          colorValue: const Color(0xFF10B981).value,
+        );
+        await _accountsBox.put(emergencyAccount.id, emergencyAccount.toJson());
+        _loadAccounts();
+      }
     } catch (e) {
       debugPrint('Hesap başlatma hatası: $e');
+      // Hata durumunda bile varsayılan hesabı oluşturmaya çalış
+      try {
+        final emergencyAccount = Account(
+          id: 'default_cash',
+          name: 'Nakit',
+          type: 'Cash',
+          balance: 0.0,
+          iconCode: Icons.account_balance_wallet.codePoint,
+          colorValue: const Color(0xFF10B981).value,
+        );
+        await _accountsBox.put(emergencyAccount.id, emergencyAccount.toJson());
+        _loadAccounts();
+      } catch (e2) {
+        debugPrint('Acil durum hesap oluşturma hatası: $e2');
+      }
     }
   }
 
@@ -865,7 +899,11 @@ class _AnaSayfaState extends State<AnaSayfa> {
       final accountsList = _accountsBox.values.toList();
       setState(() {
         accounts = accountsList
-            .map((item) => Account.fromJson(item as Map<String, dynamic>))
+            .map((item) {
+              // Convert Map<dynamic, dynamic> to Map<String, dynamic> safely
+              final accountMap = item is Map ? Map<String, dynamic>.from(item) : item as Map<String, dynamic>;
+              return Account.fromJson(accountMap);
+            })
             .toList();
       });
     } catch (e) {
@@ -1409,13 +1447,58 @@ class _AnaSayfaState extends State<AnaSayfa> {
     );
   }
 
-  void _islemEkleDialog(BuildContext context) {
+  void _islemEkleDialog(BuildContext context) async {
+    // CRITICAL FIX: Check Hive box directly and create default account BEFORE showing dialog
+    if (_accountsBox.isEmpty) {
+      // Immediately create default account
+      final defaultCashAccount = Account(
+        id: 'default_cash',
+        name: 'Nakit',
+        type: 'Cash',
+        balance: 0.0,
+        iconCode: Icons.account_balance_wallet.codePoint,
+        colorValue: const Color(0xFF10B981).value, // Green
+      );
+      
+      // Save to Hive box synchronously
+      await _accountsBox.put(defaultCashAccount.id, defaultCashAccount.toJson());
+      
+      // Reload accounts list
+      _loadAccounts();
+    }
+    
+    // Ensure accounts list is populated
+    if (accounts.isEmpty) {
+      _loadAccounts();
+    }
+    
+    // Final check: if still empty, reload from box
+    if (accounts.isEmpty && _accountsBox.values.isNotEmpty) {
+      _loadAccounts();
+    }
+
     String? secilenKategori;
     int? secilenIconCode;
     int secilenTipIndex = 1; // 0: Gelir, 1: Gider
     bool isRecurring = false; // Her ay tekrarla
     String? selectedImagePath; // Seçilen resim yolu
-    String? selectedAccountId = accounts.isNotEmpty ? accounts.first.id : null; // Seçilen hesap
+    // Seçilen hesap - Always use first account from box, never null
+    // Safe initialization: Get from Hive box directly, then fallback to accounts list
+    String? selectedAccountId;
+    if (_accountsBox.values.isNotEmpty) {
+      try {
+        final firstAccount = _accountsBox.values.first;
+        final accountMap = firstAccount is Map ? Map<String, dynamic>.from(firstAccount) : firstAccount as Map<String, dynamic>;
+        selectedAccountId = accountMap['id'] as String;
+      } catch (e) {
+        debugPrint('Account ID extraction error: $e');
+        selectedAccountId = accounts.isNotEmpty ? accounts.first.id : 'default_cash';
+      }
+    } else if (accounts.isNotEmpty) {
+      selectedAccountId = accounts.first.id;
+    } else {
+      selectedAccountId = 'default_cash'; // Fallback to default ID
+    }
     final tutarController = TextEditingController();
     final aciklamaController = TextEditingController();
     final ImagePicker _imagePicker = ImagePicker();
@@ -1428,107 +1511,233 @@ class _AnaSayfaState extends State<AnaSayfa> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (context) => StatefulBuilder(
-        builder: (context, setModalState) => DefaultTabController(
-          initialIndex: secilenTipIndex,
-          length: 2,
-          child: Container(
-            height: MediaQuery.of(context).size.height * 0.85,
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.of(context).viewInsets.bottom,
-              left: 16,
-              right: 16,
-              top: 16,
-            ),
-            child: Column(
-              children: [
-                // Başlık ve Kapat Butonu
+        builder: (context, setModalState) => Container(
+          height: MediaQuery.of(context).size.height * 0.85,
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(context).viewInsets.bottom,
+            left: 16,
+            right: 16,
+            top: 16,
+          ),
+          child: Column(
+            children: [
+              // Başlık ve Kapat Butonu
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Yeni İşlem',
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+
+              // Gelir/Gider Seçimi - Geniş ve Okunabilir Butonlar
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
-                      'Yeni İşlem',
-                      style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.bold,
+                    // Gelir Butonu
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () {
+                          setModalState(() {
+                            secilenTipIndex = 0;
+                            secilenKategori = null;
+                            secilenIconCode = null;
+                          });
+                        },
+                        child: Container(
+                          height: 64,
+                          decoration: BoxDecoration(
+                            color: secilenTipIndex == 0 
+                                ? const Color(0xFF10B981) 
+                                : Colors.grey[200],
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: secilenTipIndex == 0 
+                                  ? const Color(0xFF10B981) 
+                                  : Colors.grey[300]!,
+                              width: 1,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.trending_up,
+                                color: secilenTipIndex == 0 
+                                    ? Colors.white 
+                                    : Colors.grey[700],
+                                size: 24,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Gelir',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: secilenTipIndex == 0 
+                                      ? Colors.white 
+                                      : Colors.grey[700],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.close),
-                      onPressed: () => Navigator.pop(context),
+                    const SizedBox(width: 12),
+                    // Gider Butonu
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () {
+                          setModalState(() {
+                            secilenTipIndex = 1;
+                            secilenKategori = null;
+                            secilenIconCode = null;
+                          });
+                        },
+                        child: Container(
+                          height: 64,
+                          decoration: BoxDecoration(
+                            color: secilenTipIndex == 1 
+                                ? const Color(0xFFEF4444) 
+                                : Colors.grey[200],
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: secilenTipIndex == 1 
+                                  ? const Color(0xFFEF4444) 
+                                  : Colors.grey[300]!,
+                              width: 1,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.trending_down,
+                                color: secilenTipIndex == 1 
+                                    ? Colors.white 
+                                    : Colors.grey[700],
+                                size: 24,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Gider',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: secilenTipIndex == 1 
+                                      ? Colors.white 
+                                      : Colors.grey[700],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 20),
+              const SizedBox(height: 24),
 
-                // Tab Bar - Gelir/Gider
-                Container(
-                  decoration: BoxDecoration(
-                    color: Colors.grey[200],
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: TabBar(
-                    onTap: (index) {
-                      setModalState(() {
-                        secilenTipIndex = index;
-                        secilenKategori = null;
-                        secilenIconCode = null;
-                      });
-                    },
-                    indicator: BoxDecoration(
-                      borderRadius: BorderRadius.circular(12),
-                      color: secilenTipIndex == 0 ? Colors.green[400] : Colors.red[400],
-                    ),
-                    labelColor: Colors.white,
-                    unselectedLabelColor: Colors.grey[700],
-                    tabs: const [
-                      Tab(
-                        icon: Icon(Icons.trending_up),
-                        text: 'Gelir',
-                      ),
-                      Tab(
-                        icon: Icon(Icons.trending_down),
-                        text: 'Gider',
-                      ),
-                    ],
-                  ),
+              // Kategori Grid - İkon Seçimi
+              Expanded(
+                child: _buildKategoriGrid(
+                  secilenTipIndex == 0 ? gelirKategorileri : giderKategorileri,
+                  secilenKategori,
+                  secilenIconCode,
+                  (kategori, iconCode) {
+                    setModalState(() {
+                      secilenKategori = kategori;
+                      secilenIconCode = iconCode;
+                    });
+                  },
+                  secilenTipIndex == 0 ? Colors.green : Colors.red,
                 ),
-                const SizedBox(height: 24),
+              ),
+              const SizedBox(height: 24),
 
-                // Kategori Grid - İkon Seçimi
-                Expanded(
-                  child: TabBarView(
-                    children: [
-                      // Gelir Kategorileri
-                      _buildKategoriGrid(
-                        gelirKategorileri,
-                        secilenKategori,
-                        secilenIconCode,
-                        (kategori, iconCode) {
-                          setModalState(() {
-                            secilenKategori = kategori;
-                            secilenIconCode = iconCode;
-                          });
-                        },
-                        Colors.green,
+              // Hesap Seçimi (Add Dialog) - ZORUNLU ALAN - ABOVE Amount Field
+              // Ensure accounts list is populated from Hive box
+              Builder(
+                builder: (context) {
+                  // Reload accounts if empty
+                  if (accounts.isEmpty && _accountsBox.values.isNotEmpty) {
+                    _loadAccounts();
+                  }
+                  
+                  // Get account list from Hive box directly if accounts list is still empty
+                  final accountList = accounts.isNotEmpty 
+                      ? accounts 
+                      : _accountsBox.values.map((item) {
+                          final accountMap = item is Map ? Map<String, dynamic>.from(item) : item as Map<String, dynamic>;
+                          return Account.fromJson(accountMap);
+                        }).toList();
+                  
+                  // Ensure selectedAccountId is never null - use first account from box
+                  String? safeSelectedAccountId = selectedAccountId;
+                  if (safeSelectedAccountId == null) {
+                    if (accountList.isNotEmpty) {
+                      safeSelectedAccountId = accountList.first.id;
+                    } else if (_accountsBox.values.isNotEmpty) {
+                      try {
+                        final firstAccount = _accountsBox.values.first;
+                        final accountMap = firstAccount is Map ? Map<String, dynamic>.from(firstAccount) : firstAccount as Map<String, dynamic>;
+                        safeSelectedAccountId = accountMap['id'] as String;
+                      } catch (e) {
+                        safeSelectedAccountId = 'default_cash';
+                      }
+                    } else {
+                      safeSelectedAccountId = 'default_cash';
+                    }
+                  }
+                  
+                  // Update selectedAccountId if it's null to ensure it's never null
+                  if (selectedAccountId == null) {
+                    selectedAccountId = safeSelectedAccountId;
+                  }
+                  
+                  return DropdownButtonFormField<String>(
+                    value: safeSelectedAccountId,
+                      decoration: InputDecoration(
+                        labelText: 'Hesap Seçin *',
+                        hintText: 'Lütfen bir hesap seçin',
+                        prefixIcon: const Icon(Icons.account_balance_wallet),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        filled: true,
+                        fillColor: Colors.grey[50],
                       ),
-                      // Gider Kategorileri
-                      _buildKategoriGrid(
-                        giderKategorileri,
-                        secilenKategori,
-                        secilenIconCode,
-                        (kategori, iconCode) {
-                          setModalState(() {
-                            secilenKategori = kategori;
-                            secilenIconCode = iconCode;
-                          });
-                        },
-                        Colors.red,
-                      ),
-                    ],
-                  ),
+                      items: accountList.map((account) {
+                        return DropdownMenuItem<String>(
+                          value: account.id,
+                          child: Row(
+                            children: [
+                              Icon(account.iconData, color: account.color, size: 20),
+                              const SizedBox(width: 12),
+                              Text(account.name),
+                            ],
+                          ),
+                        );
+                      }).toList(),
+                      onChanged: (value) {
+                        setModalState(() {
+                          selectedAccountId = value ?? safeSelectedAccountId;
+                        });
+                      },
+                    );
+                  },
                 ),
-
-                const SizedBox(height: 24),
+                const SizedBox(height: 16),
 
                 // Tutar Input
                 TextField(
@@ -1702,50 +1911,156 @@ class _AnaSayfaState extends State<AnaSayfa> {
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
-                    onPressed: () {
-                      if (secilenKategori != null && secilenIconCode != null && tutarController.text.isNotEmpty) {
-                        final tutar = double.tryParse(tutarController.text.replaceAll(',', '.'));
-                        if (tutar != null && tutar > 0) {
-                          final tip = secilenTipIndex == 0 ? 'gelir' : 'gider';
-                          setState(() {
-                            islemler.insert(
-                              0,
-                              Islem(
-                                kategori: secilenKategori!,
-                                tutar: tutar,
-                                tip: tip,
-                                tarih: DateTime.now(),
-                                aciklama: aciklamaController.text.isEmpty 
-                                    ? null 
-                                    : aciklamaController.text,
-                                iconCode: secilenIconCode,
-                                isRecurring: isRecurring,
-                                imagePath: selectedImagePath,
-                                accountId: selectedAccountId ?? accounts.first.id,
-                              ),
-                            );
-                          });
-                          _verileriKaydet();
-                          _updateAccountBalances();
-                          Navigator.pop(context);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('${tip == 'gelir' ? 'Gelir' : 'Gider'} eklendi'),
-                              backgroundColor: tip == 'gelir' 
-                                  ? Colors.green 
-                                  : Colors.red,
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
-                        }
-                      } else {
+                    onPressed: () async {
+                      // Form Validation
+                      if (secilenKategori == null || secilenIconCode == null) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
-                            content: Text('Lütfen kategori seçin ve tutar girin'),
+                            content: Text('Lütfen bir kategori seçin'),
                             backgroundColor: Colors.orange,
                             behavior: SnackBarBehavior.floating,
                           ),
                         );
+                        return;
+                      }
+
+                      if (tutarController.text.isEmpty) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Lütfen tutar girin'),
+                            backgroundColor: Colors.orange,
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                        return;
+                      }
+
+                      // Account Validation - Silent Fix: Ensure account exists
+                      String? finalAccountId = selectedAccountId;
+                      
+                      // If no account selected or accounts list is empty, get from Hive box directly
+                      if (finalAccountId == null || finalAccountId.isEmpty || _accountsBox.isEmpty) {
+                        // Silently create default account if box is empty
+                        if (_accountsBox.isEmpty) {
+                          final defaultCashAccount = Account(
+                            id: 'default_cash',
+                            name: 'Nakit',
+                            type: 'Cash',
+                            balance: 0.0,
+                            iconCode: Icons.account_balance_wallet.codePoint,
+                            colorValue: const Color(0xFF10B981).value,
+                          );
+                          await _accountsBox.put(defaultCashAccount.id, defaultCashAccount.toJson());
+                          _loadAccounts();
+                        }
+                        
+                        // Use first account from box
+                        if (_accountsBox.values.isNotEmpty) {
+                          try {
+                            final firstAccount = _accountsBox.values.first;
+                            final accountMap = firstAccount is Map ? Map<String, dynamic>.from(firstAccount) : firstAccount as Map<String, dynamic>;
+                            finalAccountId = accountMap['id'] as String;
+                          } catch (e) {
+                            finalAccountId = accounts.isNotEmpty ? accounts.first.id : 'default_cash';
+                          }
+                        } else if (accounts.isNotEmpty) {
+                          finalAccountId = accounts.first.id;
+                        } else {
+                          finalAccountId = 'default_cash'; // Fallback
+                        }
+                      }
+                      
+                      // Verify account exists in box, if not use first available
+                      final accountExistsInBox = _accountsBox.values.any((item) {
+                        try {
+                          final accountMap = item is Map ? Map<String, dynamic>.from(item) : item as Map<String, dynamic>;
+                          return accountMap['id'] == finalAccountId;
+                        } catch (e) {
+                          return false;
+                        }
+                      });
+                      
+                      if (!accountExistsInBox && _accountsBox.values.isNotEmpty) {
+                        // Silently use first account from box
+                        try {
+                          final firstAccount = _accountsBox.values.first;
+                          final accountMap = firstAccount is Map ? Map<String, dynamic>.from(firstAccount) : firstAccount as Map<String, dynamic>;
+                          finalAccountId = accountMap['id'] as String;
+                        } catch (e) {
+                          finalAccountId = accounts.isNotEmpty ? accounts.first.id : 'default_cash';
+                        }
+                      }
+
+                      // Parse Amount
+                      final tutar = double.tryParse(tutarController.text.replaceAll(',', '.'));
+                      if (tutar == null || tutar <= 0) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Lütfen geçerli bir tutar girin'),
+                            backgroundColor: Colors.orange,
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                        return;
+                      }
+
+                      try {
+                        final tip = secilenTipIndex == 0 ? 'gelir' : 'gider';
+
+                        // Create and add transaction
+                        final yeniIslem = Islem(
+                          kategori: secilenKategori!,
+                          tutar: tutar,
+                          tip: tip,
+                          tarih: DateTime.now(),
+                          aciklama: aciklamaController.text.isEmpty 
+                              ? null 
+                              : aciklamaController.text,
+                          iconCode: secilenIconCode,
+                          isRecurring: isRecurring,
+                          imagePath: selectedImagePath,
+                          accountId: finalAccountId,
+                        );
+
+                        // Add to list
+                        setState(() {
+                          islemler.insert(0, yeniIslem);
+                        });
+
+                        // Save to Hive/SharedPreferences
+                        await _verileriKaydet();
+                        
+                        // Update account balances
+                        _updateAccountBalances();
+
+                        // Close dialog
+                        if (context.mounted) {
+                          Navigator.of(context).pop();
+                          
+                          // Show success message
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: const Text('İşlem başarıyla kaydedildi'),
+                              backgroundColor: tip == 'gelir' 
+                                  ? Colors.green 
+                                  : Colors.red,
+                              behavior: SnackBarBehavior.floating,
+                              duration: const Duration(seconds: 2),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        debugPrint('İşlem kaydetme hatası: $e');
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Hata: ${e.toString()}'),
+                              backgroundColor: Colors.red,
+                              behavior: SnackBarBehavior.floating,
+                              duration: const Duration(seconds: 3),
+                            ),
+                          );
+                        }
                       }
                     },
                     style: ElevatedButton.styleFrom(
@@ -1767,9 +2082,8 @@ class _AnaSayfaState extends State<AnaSayfa> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
-              ],
-            ),
+              const SizedBox(height: 16),
+            ],
           ),
         ),
       ),
@@ -2968,14 +3282,16 @@ class Account {
     };
   }
 
-  factory Account.fromJson(Map<String, dynamic> json) {
+  factory Account.fromJson(Map<dynamic, dynamic> json) {
+    // Convert Map<dynamic, dynamic> to Map<String, dynamic> safely
+    final safeJson = Map<String, dynamic>.from(json);
     return Account(
-      id: json['id'] as String,
-      name: json['name'] as String,
-      type: json['type'] as String,
-      balance: (json['balance'] as num?)?.toDouble() ?? 0.0,
-      iconCode: json['iconCode'] as int? ?? Icons.account_balance_wallet.codePoint,
-      colorValue: json['colorValue'] as int? ?? const Color(0xFF10B981).value,
+      id: safeJson['id'] as String,
+      name: safeJson['name'] as String,
+      type: safeJson['type'] as String,
+      balance: (safeJson['balance'] as num?)?.toDouble() ?? 0.0,
+      iconCode: safeJson['iconCode'] as int? ?? Icons.account_balance_wallet.codePoint,
+      colorValue: safeJson['colorValue'] as int? ?? const Color(0xFF10B981).value,
     );
   }
 
