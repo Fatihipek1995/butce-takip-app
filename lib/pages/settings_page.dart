@@ -3,6 +3,9 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import '../main.dart';
+import '../services/currency_service.dart';
+import '../services/exchange_rate_service.dart';
+import '../services/tcmb_service.dart';
 import 'category_page.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -14,6 +17,33 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   final ThemeManager _themeManager = ThemeManager();
+  final CurrencyManager _currencyManager = CurrencyManager();
+
+  TCMBRatesResult? _tcmbResult;
+  bool _tcmbLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTCMBRates();
+  }
+
+  Future<void> _loadTCMBRates() async {
+    setState(() => _tcmbLoading = true);
+    final result = await fetchTCMBRates();
+    if (mounted) {
+      if (result.isSuccess) {
+        ExchangeRateService().updateRates(
+          usdForexSelling: result.usdForexSelling,
+          eurForexSelling: result.eurForexSelling,
+        );
+      }
+      setState(() {
+        _tcmbResult = result;
+        _tcmbLoading = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -37,6 +67,10 @@ class _SettingsPageState extends State<SettingsPage> {
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
+          // T.C. Merkez Bankası Kurları (at top)
+          _buildTCMBSection(theme),
+          const SizedBox(height: 24),
+
           // Görünüm (Appearance) Section
           _buildSectionHeader('Görünüm', theme),
           Container(
@@ -72,6 +106,46 @@ class _SettingsPageState extends State<SettingsPage> {
                 Icons.dark_mode,
                 color: theme.colorScheme.primary,
               ),
+            ),
+          ),
+
+          const SizedBox(height: 24),
+
+          // Para Birimi (Currency) Section
+          _buildSectionHeader('Para Birimi', theme),
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: Colors.grey[200]!,
+                width: 1,
+              ),
+            ),
+            child: ListTile(
+              leading: Icon(
+                Icons.attach_money,
+                color: theme.colorScheme.primary,
+              ),
+              title: Text(
+                'Para Birimi',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w500,
+                  color: theme.colorScheme.onSurface,
+                ),
+              ),
+              subtitle: Text(
+                '${_currencyManager.selectedCurrency.symbol} ${_currencyManager.selectedCurrency.name}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurface.withOpacity(0.6),
+                ),
+              ),
+              trailing: Icon(
+                Icons.chevron_right,
+                color: theme.colorScheme.onSurface.withOpacity(0.4),
+              ),
+              onTap: () => _showCurrencyPicker(context),
             ),
           ),
 
@@ -220,6 +294,133 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Widget _buildTCMBSection(ThemeData theme) {
+    final isDark = theme.brightness == Brightness.dark;
+    final cardColor = isDark ? theme.colorScheme.surface : Colors.white;
+    final borderColor = isDark ? theme.colorScheme.outline.withOpacity(0.3) : Colors.grey[200]!;
+    final textColor = theme.colorScheme.onSurface;
+    final greyText = theme.colorScheme.onSurface.withOpacity(0.6);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+          child: Text(
+            'T.C. Merkez Bankası Kurları',
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: greyText,
+              letterSpacing: 0.5,
+            ),
+          ),
+        ),
+        Container(
+          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          decoration: BoxDecoration(
+            color: cardColor,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: borderColor, width: 1),
+            boxShadow: isDark ? null : [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.04),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: _tcmbLoading
+              ? const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              : _tcmbResult?.isSuccess == true
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(Icons.attach_money, color: theme.colorScheme.primary, size: 22),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  'Dolar: ${_tcmbResult!.usdForexSelling?.toStringAsFixed(2) ?? '—'} ₺',
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.bold,
+                                    color: textColor,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 16),
+                              Icon(Icons.euro, color: theme.colorScheme.primary, size: 22),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  'Euro: ${_tcmbResult!.eurForexSelling?.toStringAsFixed(2) ?? '—'} ₺',
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.bold,
+                                    color: textColor,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_tcmbResult?.dateText != null) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              'Güncelleme: ${_formatTCMBDate(_tcmbResult!.dateText)}',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: greyText,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    )
+                  : Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                      child: Column(
+                        children: [
+                          Icon(Icons.cloud_off, color: greyText, size: 32),
+                          const SizedBox(height: 8),
+                          Text(
+                            _tcmbResult?.errorMessage ?? 'Bağlantı yok',
+                            style: theme.textTheme.bodyMedium?.copyWith(color: greyText),
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 8),
+                          TextButton.icon(
+                            onPressed: _tcmbLoading ? null : _loadTCMBRates,
+                            icon: const Icon(Icons.refresh, size: 18),
+                            label: const Text('Tekrar dene'),
+                          ),
+                        ],
+                      ),
+                    ),
+        ),
+      ],
+    );
+  }
+
+  String _formatTCMBDate(String? dateText) {
+    if (dateText == null || dateText.isEmpty) return '—';
+    // TCMB format: "04.02.2025"
+    final parts = dateText.split('.');
+    if (parts.length != 3) return dateText;
+    final day = int.tryParse(parts[0]);
+    final month = int.tryParse(parts[1]);
+    final year = int.tryParse(parts[2]);
+    if (day == null || month == null || year == null) return dateText;
+    final now = DateTime.now();
+    if (day == now.day && month == now.month && year == now.year) return 'Bugün';
+    return '$day.$month.$year';
+  }
+
   Widget _buildSectionHeader(String title, ThemeData theme) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
@@ -229,6 +430,77 @@ class _SettingsPageState extends State<SettingsPage> {
           fontWeight: FontWeight.w600,
           color: theme.colorScheme.onSurface.withOpacity(0.6),
           letterSpacing: 0.5,
+        ),
+      ),
+    );
+  }
+
+  void _showCurrencyPicker(BuildContext context) {
+    final theme = Theme.of(context);
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: theme.colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                'Para Birimi Seçin',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: theme.colorScheme.onSurface,
+                ),
+              ),
+            ),
+            ...CurrencyManager.supportedCurrencies.map((currency) {
+              final isSelected = _currencyManager.selectedCurrency.code == currency.code;
+              return ListTile(
+                leading: Text(
+                  currency.symbol,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: theme.colorScheme.primary,
+                  ),
+                ),
+                title: Text(
+                  currency.name,
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    color: theme.colorScheme.onSurface,
+                  ),
+                ),
+                subtitle: Text(
+                  currency.code,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurface.withOpacity(0.6),
+                  ),
+                ),
+                trailing: isSelected
+                    ? Icon(Icons.check_circle, color: theme.colorScheme.primary)
+                    : null,
+                onTap: () async {
+                  await _currencyManager.setCurrency(currency.code);
+                  if (context.mounted) {
+                    setState(() {});
+                    Navigator.pop(context);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Para birimi: ${currency.name}'),
+                        behavior: SnackBarBehavior.floating,
+                        backgroundColor: FinansAppColors.primaryIndigo,
+                      ),
+                    );
+                  }
+                },
+              );
+            }),
+            const SizedBox(height: 16),
+          ],
         ),
       ),
     );

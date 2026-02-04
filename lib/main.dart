@@ -10,6 +10,9 @@ import 'package:image_picker/image_picker.dart';
 import 'dart:io';
 import 'statistics_page.dart';
 import 'services/export_service.dart';
+import 'services/currency_service.dart';
+import 'services/exchange_rate_service.dart';
+import 'services/tcmb_service.dart';
 import 'debt_page.dart';
 import 'pages/settings_page.dart';
 
@@ -31,13 +34,30 @@ void main() async {
   runApp(const FinansApp());
 }
 
-// Static color constants for backward compatibility
+// Minimalist & Flat palette – açık mavi tema
 class FinansAppColors {
-  static const Color primaryIndigo = Color(0xFF1A237E);
-  static const Color primaryIndigoLight = Color(0xFF283593);
-  static const Color backgroundGray = Color(0xFFF5F7FA);
-  static const Color textDark = Color(0xFF1A1A1A);
-  static const Color textGray = Color(0xFF6B7280);
+  static const Color primary = Color(0xFF64B5F6); // Açık mavi (Blue 300)
+  static const Color primaryIndigo = Color(0xFF64B5F6); // Alias for compatibility
+  static const Color primaryIndigoLight = Color(0xFF90CAF9); // Daha açık mavi (Blue 200)
+  static const Color secondary = Color(0xFF424242); // Black87
+  static const Color background = Colors.white;
+  static const Color backgroundGray = Color(0xFFFAFAFA);
+  static const Color textDark = Color(0xFF212121);
+  static const Color textGray = Color(0xFF757575);
+  static const Color expenseRed = Color(0xFFE57373); // Soft red
+  static const Color incomeGreen = Color(0xFF81C784); // Soft green
+
+  /// Pastel colors for transaction category icons (flat list style)
+  static const List<Color> pastelColors = [
+    Color(0xFFB3E5FC), Color(0xFFF8BBD9), Color(0xFFD1C4E9),
+    Color(0xFFC8E6C9), Color(0xFFFFE0B2), Color(0xFFB2DFDB),
+    Color(0xFFF5C6EC), Color(0xFFBBDEFB), Color(0xFFDCEDC8),
+    Color(0xFFCFD8DC), Color(0xFFFFCCBC), Color(0xFFD7CCC8),
+  ];
+  static Color pastelForCategory(String category) {
+    final i = category.hashCode.abs() % pastelColors.length;
+    return pastelColors[i];
+  }
 }
 
 // Theme Manager
@@ -79,31 +99,43 @@ class FinansApp extends StatefulWidget {
 
 class _FinansAppState extends State<FinansApp> {
   final _themeManager = ThemeManager();
+  final _currencyManager = CurrencyManager();
+  final _exchangeRateService = ExchangeRateService();
 
   @override
   void initState() {
     super.initState();
     _themeManager.init();
+    _currencyManager.init();
+    // Kur dönüşümü için TCMB kurlarını arka planda yükle
+    fetchTCMBRates().then((result) {
+      if (result.isSuccess) {
+        ExchangeRateService().updateRates(
+          usdForexSelling: result.usdForexSelling,
+          eurForexSelling: result.eurForexSelling,
+        );
+      }
+    });
   }
 
-  // Dark Theme Colors
+  // Dark Theme Colors (amber accent on dark)
   static const Color darkBackground = Color(0xFF121212);
   static const Color darkSurface = Color(0xFF1E1E1E);
-  static const Color darkPrimaryIndigo = Color(0xFF5C6BC0); // Lighter indigo for dark mode
+  static const Color darkPrimaryIndigo = Color(0xFF64B5F6); // Açık mavi for dark mode
   static const Color darkTextLight = Color(0xFFE0E0E0);
   static const Color darkTextGray = Color(0xFFB0B0B0);
 
   ThemeData get lightTheme => ThemeData(
-    primaryColor: FinansAppColors.primaryIndigo,
-    scaffoldBackgroundColor: FinansAppColors.backgroundGray,
+    primaryColor: FinansAppColors.primary,
+    scaffoldBackgroundColor: FinansAppColors.background,
     useMaterial3: true,
     brightness: Brightness.light,
     colorScheme: ColorScheme.light(
-      primary: FinansAppColors.primaryIndigo,
-      secondary: FinansAppColors.primaryIndigoLight,
+      primary: FinansAppColors.primary,
+      secondary: FinansAppColors.secondary,
       surface: Colors.white,
-      background: FinansAppColors.backgroundGray,
-      onPrimary: Colors.white,
+      background: FinansAppColors.background,
+      onPrimary: FinansAppColors.textDark,
       onSecondary: Colors.white,
       onSurface: FinansAppColors.textDark,
       onBackground: FinansAppColors.textDark,
@@ -111,54 +143,54 @@ class _FinansAppState extends State<FinansApp> {
     cardTheme: CardThemeData(
       color: Colors.white,
       elevation: 0,
-      shadowColor: Colors.black.withOpacity(0.08),
+      shadowColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(12),
       ),
     ),
     textTheme: const TextTheme(
-      displayLarge: const TextStyle(
+      displayLarge: TextStyle(
         fontSize: 34,
         fontWeight: FontWeight.bold,
         color: FinansAppColors.textDark,
         letterSpacing: -0.5,
       ),
-      displayMedium: const TextStyle(
+      displayMedium: TextStyle(
         fontSize: 28,
         fontWeight: FontWeight.bold,
         color: FinansAppColors.textDark,
         letterSpacing: -0.5,
       ),
-      displaySmall: const TextStyle(
+      displaySmall: TextStyle(
         fontSize: 22,
         fontWeight: FontWeight.bold,
         color: FinansAppColors.textDark,
         letterSpacing: -0.3,
       ),
-      headlineMedium: const TextStyle(
+      headlineMedium: TextStyle(
         fontSize: 20,
         fontWeight: FontWeight.w600,
         color: FinansAppColors.textDark,
         letterSpacing: -0.3,
       ),
-      titleLarge: const TextStyle(
+      titleLarge: TextStyle(
         fontSize: 18,
         fontWeight: FontWeight.w600,
         color: FinansAppColors.textDark,
       ),
-      bodyLarge: const TextStyle(
+      bodyLarge: TextStyle(
         fontSize: 16,
         fontWeight: FontWeight.normal,
         color: FinansAppColors.textDark,
       ),
-      bodyMedium: const TextStyle(
+      bodyMedium: TextStyle(
         fontSize: 14,
         fontWeight: FontWeight.normal,
         color: FinansAppColors.textGray,
       ),
     ),
     appBarTheme: const AppBarTheme(
-      backgroundColor: Colors.white,
+      backgroundColor: FinansAppColors.primary,
       elevation: 0,
       centerTitle: true,
       iconTheme: IconThemeData(color: FinansAppColors.textDark),
@@ -168,6 +200,11 @@ class _FinansAppState extends State<FinansApp> {
         color: FinansAppColors.textDark,
         letterSpacing: -0.3,
       ),
+    ),
+    floatingActionButtonTheme: const FloatingActionButtonThemeData(
+      backgroundColor: FinansAppColors.primary,
+      foregroundColor: FinansAppColors.textDark,
+      elevation: 0,
     ),
   );
 
@@ -247,12 +284,17 @@ class _FinansAppState extends State<FinansApp> {
         letterSpacing: -0.3,
       ),
     ),
+    floatingActionButtonTheme: const FloatingActionButtonThemeData(
+      backgroundColor: FinansAppColors.primary,
+      foregroundColor: FinansAppColors.textDark,
+      elevation: 0,
+    ),
   );
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: _themeManager,
+      listenable: Listenable.merge([_themeManager, _currencyManager, _exchangeRateService]),
       builder: (context, child) {
         return MaterialApp(
           title: 'Cüzdan',
@@ -366,80 +408,24 @@ class _AnaSayfaState extends State<AnaSayfa> {
 
   double getAylikToplamGelir() {
     final now = DateTime.now();
+    final rateService = ExchangeRateService();
     return islemler
         .where((i) =>
             i.tip == 'gelir' &&
             i.tarih.year == now.year &&
             i.tarih.month == now.month)
-        .fold(0.0, (sum, i) => sum + i.tutar);
+        .fold(0.0, (sum, i) => sum + rateService.toDisplayCurrency(i.tutar, i.currencyCode));
   }
 
   double getAylikToplamGider() {
     final now = DateTime.now();
+    final rateService = ExchangeRateService();
     return islemler
         .where((i) =>
             i.tip == 'gider' &&
             i.tarih.year == now.year &&
             i.tarih.month == now.month)
-        .fold(0.0, (sum, i) => sum + i.tutar);
-  }
-
-
-  Widget _buildAccountCard(Account account, ThemeData theme) {
-    return Container(
-      width: 140,
-      margin: const EdgeInsets.only(right: 10),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: Colors.grey[200]!,
-          width: 1,
-        ),
-      ),
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: account.color.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(
-              account.iconData,
-              color: account.color,
-              size: 20,
-            ),
-          ),
-          const Spacer(),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                account.name,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: theme.colorScheme.onSurface.withOpacity(0.8),
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '₺${account.balance.toStringAsFixed(2)}',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: account.balance >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
+        .fold(0.0, (sum, i) => sum + rateService.toDisplayCurrency(i.tutar, i.currencyCode));
   }
 
 
@@ -529,7 +515,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
       itemCount: flatItems.length,
       itemBuilder: (context, index) {
         final item = flatItems[index];
@@ -538,17 +524,18 @@ class _AnaSayfaState extends State<AnaSayfa> {
           final tarih = item['tarih'] as DateTime;
           final gununIslemleri = item['islemler'] as List<Islem>;
           
-          // Calculate daily totals
+          // Calculate daily totals (in display currency)
+          final rateService = ExchangeRateService();
           double gunlukToplamGelir = gununIslemleri
               .where((i) => i.tip == 'gelir')
-              .fold(0.0, (sum, i) => sum + i.tutar);
+              .fold(0.0, (sum, i) => sum + rateService.toDisplayCurrency(i.tutar, i.currencyCode));
           double gunlukToplamGider = gununIslemleri
               .where((i) => i.tip == 'gider')
-              .fold(0.0, (sum, i) => sum + i.tutar);
+              .fold(0.0, (sum, i) => sum + rateService.toDisplayCurrency(i.tutar, i.currencyCode));
           final gunlukToplamBakiye = gunlukToplamGelir - gunlukToplamGider;
 
           return Padding(
-            padding: const EdgeInsets.only(top: 12, bottom: 8, left: 4),
+            padding: const EdgeInsets.only(top: 16, bottom: 10, left: 4),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -556,16 +543,16 @@ class _AnaSayfaState extends State<AnaSayfa> {
                   _formatGunBasligi(tarih),
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w600,
-                    color: Theme.of(context).colorScheme.onSurface,
+                    color: FinansAppColors.textDark,
                   ),
                 ),
                 Text(
-                  '₺${gunlukToplamBakiye.toStringAsFixed(2)}',
+                  CurrencyManager().format(gunlukToplamBakiye),
                   style: Theme.of(context).textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.w600,
-                    color: gunlukToplamBakiye >= 0 
-                        ? const Color(0xFF10B981) 
-                        : const Color(0xFFEF4444),
+                    color: gunlukToplamBakiye >= 0
+                        ? FinansAppColors.incomeGreen
+                        : FinansAppColors.expenseRed,
                   ),
                 ),
               ],
@@ -574,137 +561,112 @@ class _AnaSayfaState extends State<AnaSayfa> {
         } else {
           final islem = item['islem'] as Islem;
           final originalIndex = islemler.indexOf(islem);
-          
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Dismissible(
-              key: ValueKey('${islem.tarih.millisecondsSinceEpoch}_${islem.tutar}_${islem.kategori}_$originalIndex'),
-              direction: DismissDirection.endToStart,
-              background: Container(
-                alignment: Alignment.centerRight,
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEF4444),
-                  borderRadius: BorderRadius.circular(16),
-                ),
+          final pastelBg = FinansAppColors.pastelForCategory(islem.kategori);
+          final isLightPastel = pastelBg.computeLuminance() > 0.5;
+          final iconColor = isLightPastel ? FinansAppColors.textDark : Colors.white;
+
+          return Dismissible(
+            key: ValueKey('${islem.tarih.millisecondsSinceEpoch}_${islem.tutar}_${islem.kategori}_$originalIndex'),
+            direction: DismissDirection.endToStart,
+            background: Container(
+              alignment: Alignment.centerRight,
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              color: FinansAppColors.expenseRed,
                 child: const Icon(Icons.delete_outline, color: Colors.white, size: 28),
               ),
-              onDismissed: (direction) {
-                if (originalIndex != -1) {
-                  setState(() {
-                    islemler.removeAt(originalIndex);
-                  });
-                  _verileriKaydet();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('İşlem silindi'),
-                      behavior: SnackBarBehavior.floating,
-                      duration: Duration(seconds: 2),
-                    ),
-                  );
-                }
-              },
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surface,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
+            onDismissed: (direction) {
+              if (originalIndex != -1) {
+                setState(() => islemler.removeAt(originalIndex));
+                _verileriKaydet();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('İşlem silindi'),
+                    behavior: SnackBarBehavior.floating,
+                    duration: Duration(seconds: 2),
+                  ),
+                );
+              }
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              decoration: BoxDecoration(
+                color: FinansAppColors.background,
+                border: Border(
+                  bottom: BorderSide(
                     color: Colors.grey[200]!,
                     width: 1,
                   ),
                 ),
-                child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  onLongPress: () {
-                    final originalIndex = islemler.indexOf(islem);
-                    if (originalIndex != -1) {
-                      _islemDuzenleDialog(context, originalIndex);
-                    }
-                  },
-                  leading: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: islem.tip == 'gelir' 
-                          ? const Color(0xFF10B981).withOpacity(0.1)
-                          : const Color(0xFFEF4444).withOpacity(0.1),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      islem.iconData,
-                      color: islem.tip == 'gelir' 
-                          ? const Color(0xFF10B981)
-                          : const Color(0xFFEF4444),
-                      size: 20,
-                    ),
-                  ),
-                  title: Text(
-                    islem.kategori,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: Theme.of(context).colorScheme.onSurface,
-                    ),
-                  ),
-                  subtitle: Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      islem.aciklama != null && islem.aciklama!.isNotEmpty 
-                          ? islem.aciklama! 
-                          : 'Açıklama yok',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6),
+              ),
+              child: InkWell(
+                onTap: () {
+                  if (islem.imagePath != null) {
+                    _showImageDialog(context, islem.imagePath!);
+                  } else if (originalIndex != -1) {
+                    _islemDuzenleDialog(context, originalIndex);
+                  }
+                },
+                onLongPress: () {
+                  if (originalIndex != -1) _islemDuzenleDialog(context, originalIndex);
+                },
+                child: Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: pastelBg,
+                        shape: BoxShape.circle,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (islem.imagePath != null)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: Icon(
-                            Icons.attach_file,
-                            color: Theme.of(context).colorScheme.primary,
-                            size: 16,
-                          ),
+                      child: Center(
+                        child: Icon(
+                          islem.iconData,
+                          color: iconColor,
+                          size: 22,
                         ),
-                      Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.end,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '${islem.tip == 'gelir' ? '+' : '-'}₺${islem.tutar.toStringAsFixed(2)}',
-                            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: islem.tip == 'gelir' 
-                                  ? const Color(0xFF10B981)
-                                  : const Color(0xFFEF4444),
+                            islem.kategori,
+                            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: FinansAppColors.textDark,
                             ),
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            DateFormat('HH:mm').format(islem.tarih),
+                            islem.aciklama != null && islem.aciklama!.isNotEmpty
+                                ? islem.aciklama!
+                                : DateFormat('HH:mm').format(islem.tarih),
                             style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context).colorScheme.onSurface.withOpacity(0.5),
-                              fontWeight: FontWeight.w500,
+                              color: FinansAppColors.textGray,
                             ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ],
                       ),
-                    ],
-                  ),
-                  onTap: () {
-                    if (islem.imagePath != null) {
-                      _showImageDialog(context, islem.imagePath!);
-                    } else {
-                      final originalIndex = islemler.indexOf(islem);
-                      if (originalIndex != -1) {
-                        _islemDuzenleDialog(context, originalIndex);
-                      }
-                    }
-                  },
+                    ),
+                    if (islem.imagePath != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Icon(Icons.attach_file, color: FinansAppColors.primary, size: 18),
+                      ),
+                    Text(
+                      '${islem.tip == 'gelir' ? '' : '-'}${CurrencyManager().format(ExchangeRateService().toDisplayCurrency(islem.tutar, islem.currencyCode))}',
+                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: islem.tip == 'gelir'
+                            ? FinansAppColors.incomeGreen
+                            : FinansAppColors.expenseRed,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -880,7 +842,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
           type: 'Cash',
           balance: 0.0,
           iconCode: Icons.account_balance_wallet.codePoint,
-          colorValue: const Color(0xFF10B981).value, // Green
+          colorValue: FinansAppColors.incomeGreen.value, // Green
         ),
         Account(
           id: 'credit_1',
@@ -888,7 +850,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
           type: 'CreditCard',
           balance: 0.0,
           iconCode: Icons.credit_card.codePoint,
-          colorValue: const Color(0xFFEF4444).value, // Red
+          colorValue: FinansAppColors.expenseRed.value, // Red
         ),
         Account(
           id: 'bank_1',
@@ -933,7 +895,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
             type: 'Cash',
             balance: 0.0,
             iconCode: Icons.account_balance_wallet.codePoint,
-            colorValue: const Color(0xFF10B981).value,
+            colorValue: FinansAppColors.incomeGreen.value,
           ),
           Account(
             id: 'credit_1',
@@ -941,7 +903,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
             type: 'CreditCard',
             balance: 0.0,
             iconCode: Icons.credit_card.codePoint,
-            colorValue: const Color(0xFFEF4444).value,
+            colorValue: FinansAppColors.expenseRed.value,
           ),
           Account(
             id: 'bank_1',
@@ -1036,21 +998,21 @@ class _AnaSayfaState extends State<AnaSayfa> {
     }
   }
 
-  // Hesap bakiyelerini güncelle
+  // Hesap bakiyelerini güncelle (bakiye her zaman TRY olarak saklanır; kur dönüşümü ile)
   void _updateAccountBalances() {
+    final rateService = ExchangeRateService();
     final updatedAccounts = accounts.map((account) {
       final accountTransactions = islemler.where((islem) => islem.accountId == account.id).toList();
-      double balance = 0.0;
-      
+      double balanceTry = 0.0;
       for (var islem in accountTransactions) {
+        final amountTry = rateService.convert(islem.tutar, islem.currencyCode, 'TRY');
         if (islem.tip == 'gelir') {
-          balance += islem.tutar;
+          balanceTry += amountTry;
         } else {
-          balance -= islem.tutar;
+          balanceTry -= amountTry;
         }
       }
-
-      return account.copyWith(balance: balance);
+      return account.copyWith(balance: balanceTry);
     }).toList();
 
     setState(() {
@@ -1099,6 +1061,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
             iconCode: originalIslem.iconCode,
             isRecurring: false, // Eklenen işlem tekrarlayan değil
             accountId: originalIslem.accountId,
+            currencyCode: originalIslem.currencyCode,
           );
 
           setState(() {
@@ -1136,172 +1099,178 @@ class _AnaSayfaState extends State<AnaSayfa> {
   Widget _buildHomePage() {
     final theme = Theme.of(context);
     final toplamVarlik = accounts.fold(0.0, (sum, account) => sum + account.balance);
-    
-    // Eksik hesapları kontrol et ve ekle (her sayfa görüntülendiğinde)
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _initializeAccounts();
-      }
+      if (mounted) _initializeAccounts();
     });
 
     return Column(
       children: [
-        // Özet Kartları - Premium White Cards
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            children: [
-              // Toplam Varlık Kartı
-              Container(
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surface,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: Colors.grey[200]!,
-                    width: 1,
+        _buildDashboardHeader(theme, toplamVarlik),
+        if (accounts.isNotEmpty) ...[
+          SizedBox(
+            height: 52,
+            child: ListView.builder(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              itemCount: accounts.length,
+              itemBuilder: (context, i) {
+                final account = accounts[i];
+                final balance = ExchangeRateService().toDisplayCurrency(account.balance, 'TRY');
+                return Container(
+                  margin: const EdgeInsets.only(right: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: FinansAppColors.backgroundGray,
+                    borderRadius: BorderRadius.circular(12),
                   ),
-                ),
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  children: [
-                    Text(
-                      'Toplam Varlık',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurface.withOpacity(0.6),
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '₺${toplamVarlik.toStringAsFixed(2)}',
-                      style: theme.textTheme.headlineMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: toplamVarlik >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              // Hesap Kartları - Horizontal Scrollable
-              SizedBox(
-                height: 120,
-                child: ListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  itemCount: accounts.length,
-                  itemBuilder: (context, index) {
-                    final account = accounts[index];
-                    return _buildAccountCard(account, theme);
-                  },
-                ),
-              ),
-              const SizedBox(height: 12),
-              // Gelir ve Gider Kartları
-              Row(
-                children: [
-                  Expanded(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surface,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: Colors.grey[200]!,
-                          width: 1,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(account.iconData, size: 18, color: account.color),
+                      const SizedBox(width: 6),
+                      Text(
+                        account.name,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: FinansAppColors.textDark,
                         ),
                       ),
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF10B981).withOpacity(0.1),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.trending_up,
-                              color: Color(0xFF10B981),
-                              size: 20,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            'Gelir',
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: theme.colorScheme.onSurface.withOpacity(0.6),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '₺${getAylikToplamGelir().toStringAsFixed(2)}',
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: const Color(0xFF10B981),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surface,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: Colors.grey[200]!,
-                          width: 1,
+                      const SizedBox(width: 6),
+                      Text(
+                        CurrencyManager().format(balance),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: account.balance >= 0 ? FinansAppColors.incomeGreen : FinansAppColors.expenseRed,
                         ),
                       ),
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFEF4444).withOpacity(0.1),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.trending_down,
-                              color: Color(0xFFEF4444),
-                              size: 20,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            'Gider',
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: theme.colorScheme.onSurface.withOpacity(0.6),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '₺${getAylikToplamGider().toStringAsFixed(2)}',
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: const Color(0xFFEF4444),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                    ],
                   ),
-                ],
-              ),
-            ],
+                );
+              },
+            ),
           ),
-        ),
-
-        // İşlem Listesi
+        ],
         Expanded(
           child: _buildGroupedIslemListesi(),
         ),
       ],
+    );
+  }
+
+  /// Minimalist yellow dashboard panel: Toplam Bakiye + Gelir / Gider
+  Widget _buildDashboardHeader(ThemeData theme, double toplamVarlik) {
+    final now = DateTime.now();
+    final monthName = DateFormat('MMMM', 'tr_TR').format(now);
+    final yearStr = DateFormat('y', 'tr_TR').format(now);
+    final displayBalance = ExchangeRateService().toDisplayCurrency(toplamVarlik, 'TRY');
+    final gelir = getAylikToplamGelir();
+    final gider = getAylikToplamGider();
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+      decoration: const BoxDecoration(
+        color: FinansAppColors.primary,
+        borderRadius: BorderRadius.only(
+          bottomLeft: Radius.circular(20),
+          bottomRight: Radius.circular(20),
+        ),
+      ),
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Kişisel Finans',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: FinansAppColors.textDark,
+                  ),
+                ),
+                Text(
+                  '$monthName $yearStr',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: FinansAppColors.textDark.withOpacity(0.8),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Toplam Bakiye',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: FinansAppColors.textDark.withOpacity(0.85),
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              CurrencyManager().format(displayBalance),
+              style: theme.textTheme.headlineMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+                color: FinansAppColors.textDark,
+                fontSize: 28,
+                letterSpacing: -0.5,
+              ),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Gelir',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: FinansAppColors.textDark.withOpacity(0.75),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        CurrencyManager().format(gelir),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: FinansAppColors.textDark,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Gider',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: FinansAppColors.textDark.withOpacity(0.75),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        CurrencyManager().format(gider),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: FinansAppColors.textDark,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1395,33 +1364,21 @@ class _AnaSayfaState extends State<AnaSayfa> {
               : const DebtPage(),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
-          color: theme.colorScheme.surface,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(theme.brightness == Brightness.dark ? 0.3 : 0.05),
-              blurRadius: 10,
-              offset: const Offset(0, -2),
-            ),
-          ],
+          color: theme.brightness == Brightness.dark ? theme.colorScheme.surface : Colors.white,
           border: Border(
             top: BorderSide(
-              color: theme.brightness == Brightness.dark 
-                  ? theme.colorScheme.surface 
-                  : theme.scaffoldBackgroundColor,
-              width: 0.5,
+              color: Colors.grey[200]!,
+              width: 1,
             ),
           ),
         ),
         child: BottomNavigationBar(
           currentIndex: _selectedIndex,
-          onTap: (index) {
-            setState(() {
-              _selectedIndex = index;
-            });
-          },
-          backgroundColor: theme.colorScheme.surface,
-          selectedItemColor: theme.colorScheme.primary,
-          unselectedItemColor: theme.colorScheme.onSurface.withOpacity(0.6),
+          onTap: (index) => setState(() => _selectedIndex = index),
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          selectedItemColor: FinansAppColors.primary,
+          unselectedItemColor: FinansAppColors.textGray,
           selectedLabelStyle: const TextStyle(
             fontWeight: FontWeight.w600,
             fontSize: 12,
@@ -1431,7 +1388,6 @@ class _AnaSayfaState extends State<AnaSayfa> {
             fontSize: 12,
           ),
           type: BottomNavigationBarType.fixed,
-          elevation: 0,
           items: const [
             BottomNavigationBarItem(
               icon: Icon(Icons.list_outlined),
@@ -1452,25 +1408,18 @@ class _AnaSayfaState extends State<AnaSayfa> {
         ),
       ),
       floatingActionButton: _selectedIndex == 0 || _selectedIndex == 2
-          ? FloatingActionButton.extended(
+          ? FloatingActionButton(
               onPressed: () {
-                if (_selectedIndex == 0) {
-                  _islemEkleDialog(context);
-                } else if (_selectedIndex == 2) {
-                  _borcEkleDialog(context);
-                }
+                if (_selectedIndex == 0) _islemEkleDialog(context);
+                else if (_selectedIndex == 2) _borcEkleDialog(context);
               },
-              backgroundColor: theme.colorScheme.primary,
-              icon: const Icon(Icons.add, color: Colors.white),
-              label: Text(
-                _selectedIndex == 0 ? 'İşlem Ekle' : 'Borç/Alacak Ekle',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+              backgroundColor: FinansAppColors.primary,
+              foregroundColor: FinansAppColors.textDark,
+              elevation: 0,
+              child: const Icon(Icons.add, size: 28),
             )
           : null,
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
     );
   }
 
@@ -1611,7 +1560,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
         type: 'Cash',
         balance: 0.0,
         iconCode: Icons.account_balance_wallet.codePoint,
-        colorValue: const Color(0xFF10B981).value, // Green
+        colorValue: FinansAppColors.incomeGreen.value, // Green
       );
       
       final defaultCreditAccount = Account(
@@ -1620,7 +1569,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
         type: 'CreditCard',
         balance: 0.0,
         iconCode: Icons.credit_card.codePoint,
-        colorValue: const Color(0xFFEF4444).value, // Red
+        colorValue: FinansAppColors.expenseRed.value, // Red
       );
       
       final defaultBankAccount = Account(
@@ -1673,6 +1622,9 @@ class _AnaSayfaState extends State<AnaSayfa> {
     } else {
       selectedAccountId = 'default_cash'; // Fallback to default ID
     }
+    String selectedCurrencyCode = ExchangeRateService.isConvertible(CurrencyManager().currencyCode)
+        ? CurrencyManager().currencyCode
+        : 'TRY';
     final tutarController = TextEditingController();
     final aciklamaController = TextEditingController();
     final ImagePicker _imagePicker = ImagePicker();
@@ -1681,149 +1633,165 @@ class _AnaSayfaState extends State<AnaSayfa> {
       context: context,
       isScrollControlled: true,
       isDismissible: true,
+      backgroundColor: FinansAppColors.background,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (context) => StatefulBuilder(
         builder: (context, setModalState) => Container(
           height: MediaQuery.of(context).size.height * 0.85,
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(context).viewInsets.bottom,
-            left: 16,
-            right: 16,
-            top: 16,
+          decoration: const BoxDecoration(
+            color: FinansAppColors.background,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
           ),
           child: Column(
             children: [
-              // Başlık ve Kapat Butonu
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Yeni İşlem',
-                    style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 24),
-
-              // Gelir/Gider Seçimi - Geniş ve Okunabilir Butonlar
-                Row(
+              // Sarı üst şerit + Başlık (flat)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(20, 12, 8, 16),
+                decoration: const BoxDecoration(
+                  color: FinansAppColors.primary,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    // Gelir Butonu
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () {
-                          setModalState(() {
-                            secilenTipIndex = 0;
-                            secilenKategori = null;
-                            secilenIconCode = null;
-                          });
-                        },
-                        child: Container(
-                          height: 64,
-                          decoration: BoxDecoration(
-                            color: secilenTipIndex == 0 
-                                ? const Color(0xFF10B981) 
-                                : Colors.grey[200],
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: secilenTipIndex == 0 
-                                  ? const Color(0xFF10B981) 
-                                  : Colors.grey[300]!,
-                              width: 1,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.trending_up,
-                                color: secilenTipIndex == 0 
-                                    ? Colors.white 
-                                    : Colors.grey[700],
-                                size: 24,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Gelir',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                  color: secilenTipIndex == 0 
-                                      ? Colors.white 
-                                      : Colors.grey[700],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                    Text(
+                      'Yeni İşlem',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        color: FinansAppColors.textDark,
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    // Gider Butonu
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () {
-                          setModalState(() {
-                            secilenTipIndex = 1;
-                            secilenKategori = null;
-                            secilenIconCode = null;
-                          });
-                        },
-                        child: Container(
-                          height: 64,
-                          decoration: BoxDecoration(
-                            color: secilenTipIndex == 1 
-                                ? const Color(0xFFEF4444) 
-                                : Colors.grey[200],
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: secilenTipIndex == 1 
-                                  ? const Color(0xFFEF4444) 
-                                  : Colors.grey[300]!,
-                              width: 1,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.trending_down,
-                                color: secilenTipIndex == 1 
-                                    ? Colors.white 
-                                    : Colors.grey[700],
-                                size: 24,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Gider',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                  color: secilenTipIndex == 1 
-                                      ? Colors.white 
-                                      : Colors.grey[700],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
+                    IconButton(
+                      icon: Icon(Icons.close, color: FinansAppColors.textDark),
+                      onPressed: () => Navigator.pop(context),
                     ),
                   ],
                 ),
-              const SizedBox(height: 24),
-
-              // Kategori Grid - İkon Seçimi
+              ),
               Expanded(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.only(
+                    left: 16,
+                    right: 16,
+                    top: 20,
+                    bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+              // Gelir / Gider seçimi (düz, pastel)
+              Row(
+                children: [
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () {
+                        setModalState(() {
+                          secilenTipIndex = 0;
+                          secilenKategori = null;
+                          secilenIconCode = null;
+                        });
+                      },
+                      child: Container(
+                        height: 56,
+                        decoration: BoxDecoration(
+                          color: secilenTipIndex == 0
+                              ? FinansAppColors.incomeGreen.withOpacity(0.2)
+                              : FinansAppColors.backgroundGray,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: secilenTipIndex == 0
+                                ? FinansAppColors.incomeGreen
+                                : Colors.grey[300]!,
+                            width: 1,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.trending_up,
+                              color: secilenTipIndex == 0
+                                  ? FinansAppColors.incomeGreen
+                                  : FinansAppColors.textGray,
+                              size: 22,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Gelir',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: secilenTipIndex == 0
+                                    ? FinansAppColors.textDark
+                                    : FinansAppColors.textGray,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () {
+                        setModalState(() {
+                          secilenTipIndex = 1;
+                          secilenKategori = null;
+                          secilenIconCode = null;
+                        });
+                      },
+                      child: Container(
+                        height: 56,
+                        decoration: BoxDecoration(
+                          color: secilenTipIndex == 1
+                              ? FinansAppColors.expenseRed.withOpacity(0.2)
+                              : FinansAppColors.backgroundGray,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: secilenTipIndex == 1
+                                ? FinansAppColors.expenseRed
+                                : Colors.grey[300]!,
+                            width: 1,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.trending_down,
+                              color: secilenTipIndex == 1
+                                  ? FinansAppColors.expenseRed
+                                  : FinansAppColors.textGray,
+                              size: 22,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Gider',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: secilenTipIndex == 1
+                                    ? FinansAppColors.textDark
+                                    : FinansAppColors.textGray,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+
+              // Kategori grid
+              SizedBox(
+                height: 220,
                 child: _buildKategoriGrid(
                   secilenTipIndex == 0 ? gelirKategorileri : giderKategorileri,
                   secilenKategori,
@@ -1834,7 +1802,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
                       secilenIconCode = iconCode;
                     });
                   },
-                  secilenTipIndex == 0 ? Colors.green : Colors.red,
+                  secilenTipIndex == 0 ? FinansAppColors.incomeGreen : FinansAppColors.expenseRed,
                 ),
               ),
               const SizedBox(height: 20),
@@ -1894,10 +1862,11 @@ class _AnaSayfaState extends State<AnaSayfa> {
                                 contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                                 prefixIcon: const Icon(Icons.account_balance_wallet, size: 20),
                                 border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(color: Colors.grey[300]!),
                                 ),
                                 filled: true,
-                                fillColor: Colors.grey[50],
+                                fillColor: FinansAppColors.backgroundGray,
                               ),
                               items: accountList.map((account) {
                                 return DropdownMenuItem<String>(
@@ -1925,16 +1894,50 @@ class _AnaSayfaState extends State<AnaSayfa> {
                               controller: tutarController,
                               keyboardType: const TextInputType.numberWithOptions(decimal: true),
                               decoration: InputDecoration(
-                                labelText: 'Tutar (₺)',
+                                labelText: 'Tutar (${CurrencyManager().symbol})',
                                 isDense: true,
                                 contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                                 prefixIcon: const Icon(Icons.currency_lira, size: 20),
                                 border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(color: Colors.grey[300]!),
                                 ),
                                 filled: true,
-                                fillColor: Colors.grey[50],
+                                fillColor: FinansAppColors.backgroundGray,
                               ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      // Para birimi
+                      Row(
+                        children: [
+                          Icon(Icons.attach_money, size: 20, color: FinansAppColors.textGray),
+                          const SizedBox(width: 8),
+                          Text('Para birimi:', style: TextStyle(fontSize: 14, color: FinansAppColors.textGray)),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              value: selectedCurrencyCode,
+                              decoration: InputDecoration(
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(color: Colors.grey[300]!),
+                                ),
+                                filled: true,
+                                fillColor: FinansAppColors.backgroundGray,
+                              ),
+                              items: const [
+                                DropdownMenuItem(value: 'TRY', child: Text('₺ TRY')),
+                                DropdownMenuItem(value: 'USD', child: Text('\$ USD')),
+                                DropdownMenuItem(value: 'EUR', child: Text('€ EUR')),
+                              ],
+                              onChanged: (value) {
+                                if (value != null) setModalState(() => selectedCurrencyCode = value);
+                              },
                             ),
                           ),
                         ],
@@ -1949,10 +1952,11 @@ class _AnaSayfaState extends State<AnaSayfa> {
                           contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                           prefixIcon: const Icon(Icons.description, size: 20),
                           border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: Colors.grey[300]!),
                           ),
                           filled: true,
-                          fillColor: Colors.grey[50],
+                          fillColor: FinansAppColors.backgroundGray,
                         ),
                       ),
                     ],
@@ -1960,64 +1964,64 @@ class _AnaSayfaState extends State<AnaSayfa> {
                 },
               ),
               const SizedBox(height: 12),
-              
-              // Fiş/Fotoğraf Ekle Butonu
+              // Fiş / Fotoğraf
               Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.grey[50],
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.camera_alt,
-                            color: selectedImagePath != null 
-                                ? FinansAppColors.primaryIndigo 
-                                : Colors.grey[600],
-                            size: 20,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: FinansAppColors.backgroundGray,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.grey[200]!),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.camera_alt,
+                          color: selectedImagePath != null
+                              ? FinansAppColors.primary
+                              : FinansAppColors.textGray,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 12),
+                        Text(
+                          'Fiş / Fotoğraf Ekle',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: FinansAppColors.textDark,
                           ),
-                          const SizedBox(width: 12),
-                          Text(
-                            'Fiş/Fotoğraf Ekle',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                              color: FinansAppColors.textDark,
-                            ),
-                          ),
-                        ],
-                      ),
-                      Row(
-                        children: [
-                          if (selectedImagePath != null)
-                            Container(
-                              margin: const EdgeInsets.only(right: 8),
-                              width: 50,
-                              height: 50,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: FinansAppColors.primaryIndigo,
-                                  width: 2,
-                                ),
-                              ),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(6),
-                                child: Image.file(
-                                  File(selectedImagePath!),
-                                  fit: BoxFit.cover,
-                                ),
+                        ),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        if (selectedImagePath != null)
+                          Container(
+                            margin: const EdgeInsets.only(right: 8),
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: FinansAppColors.primary,
+                                width: 2,
                               ),
                             ),
-                          IconButton(
-                            icon: Icon(
-                              selectedImagePath != null ? Icons.delete_outline : Icons.add_photo_alternate,
-                              color: FinansAppColors.primaryIndigo,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.file(
+                                File(selectedImagePath!),
+                                fit: BoxFit.cover,
+                              ),
                             ),
+                          ),
+                        IconButton(
+                          icon: Icon(
+                            selectedImagePath != null ? Icons.delete_outline : Icons.add_photo_alternate,
+                            color: FinansAppColors.primary,
+                          ),
                             onPressed: () {
                               if (selectedImagePath != null) {
                                 setModalState(() {
@@ -2044,12 +2048,13 @@ class _AnaSayfaState extends State<AnaSayfa> {
                 ),
               const SizedBox(height: 12),
               
-              // Her Ay Tekrarla Switch
+              // Her Ay Tekrarla
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 decoration: BoxDecoration(
-                  color: Colors.grey[50],
+                  color: FinansAppColors.backgroundGray,
                   borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.grey[200]!),
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -2058,7 +2063,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
                       children: [
                         Icon(
                           Icons.repeat,
-                          color: isRecurring ? FinansAppColors.primaryIndigo : Colors.grey[600],
+                          color: isRecurring ? FinansAppColors.primary : FinansAppColors.textGray,
                           size: 20,
                         ),
                         const SizedBox(width: 12),
@@ -2068,7 +2073,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
                             Text(
                               'Her Ay Tekrarla',
                               style: TextStyle(
-                                fontSize: 16,
+                                fontSize: 15,
                                 fontWeight: FontWeight.w600,
                                 color: FinansAppColors.textDark,
                               ),
@@ -2091,14 +2096,13 @@ class _AnaSayfaState extends State<AnaSayfa> {
                           isRecurring = value;
                         });
                       },
-                      activeColor: FinansAppColors.primaryIndigo,
+                      activeColor: FinansAppColors.primary,
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 20),
-
-              // Kaydet Butonu
+              // Kaydet
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
@@ -2106,9 +2110,9 @@ class _AnaSayfaState extends State<AnaSayfa> {
                       // Form Validation
                       if (secilenKategori == null || secilenIconCode == null) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Lütfen bir kategori seçin'),
-                            backgroundColor: Colors.orange,
+                          SnackBar(
+                            content: const Text('Lütfen bir kategori seçin'),
+                            backgroundColor: FinansAppColors.primary,
                             behavior: SnackBarBehavior.floating,
                           ),
                         );
@@ -2117,9 +2121,9 @@ class _AnaSayfaState extends State<AnaSayfa> {
 
                       if (tutarController.text.isEmpty) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Lütfen tutar girin'),
-                            backgroundColor: Colors.orange,
+                          SnackBar(
+                            content: const Text('Lütfen tutar girin'),
+                            backgroundColor: FinansAppColors.primary,
                             behavior: SnackBarBehavior.floating,
                           ),
                         );
@@ -2139,7 +2143,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
                             type: 'Cash',
                             balance: 0.0,
                             iconCode: Icons.account_balance_wallet.codePoint,
-                            colorValue: const Color(0xFF10B981).value,
+                            colorValue: FinansAppColors.incomeGreen.value,
                           );
                           
                           final defaultCreditAccount = Account(
@@ -2148,7 +2152,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
                             type: 'CreditCard',
                             balance: 0.0,
                             iconCode: Icons.credit_card.codePoint,
-                            colorValue: const Color(0xFFEF4444).value,
+                            colorValue: FinansAppColors.expenseRed.value,
                           );
                           
                           final defaultBankAccount = Account(
@@ -2207,9 +2211,9 @@ class _AnaSayfaState extends State<AnaSayfa> {
                       final tutar = double.tryParse(tutarController.text.replaceAll(',', '.'));
                       if (tutar == null || tutar <= 0) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Lütfen geçerli bir tutar girin'),
-                            backgroundColor: Colors.orange,
+                          SnackBar(
+                            content: const Text('Lütfen geçerli bir tutar girin'),
+                            backgroundColor: FinansAppColors.expenseRed,
                             behavior: SnackBarBehavior.floating,
                           ),
                         );
@@ -2232,6 +2236,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
                           isRecurring: isRecurring,
                           imagePath: selectedImagePath,
                           accountId: finalAccountId,
+                          currencyCode: selectedCurrencyCode,
                         );
 
                         // Add to list
@@ -2253,9 +2258,9 @@ class _AnaSayfaState extends State<AnaSayfa> {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               content: const Text('İşlem başarıyla kaydedildi'),
-                              backgroundColor: tip == 'gelir' 
-                                  ? Colors.green 
-                                  : Colors.red,
+                              backgroundColor: tip == 'gelir'
+                                  ? FinansAppColors.incomeGreen
+                                  : FinansAppColors.expenseRed,
                               behavior: SnackBarBehavior.floating,
                               duration: const Duration(seconds: 2),
                             ),
@@ -2276,10 +2281,9 @@ class _AnaSayfaState extends State<AnaSayfa> {
                       }
                     },
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: secilenTipIndex == 0 
-                          ? Colors.green[600] 
-                          : Colors.red[600],
-                      foregroundColor: Colors.white,
+                      backgroundColor: FinansAppColors.primary,
+                      foregroundColor: FinansAppColors.textDark,
+                      elevation: 0,
                       padding: const EdgeInsets.symmetric(vertical: 16),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
@@ -2289,16 +2293,20 @@ class _AnaSayfaState extends State<AnaSayfa> {
                       'Kaydet',
                       style: TextStyle(
                         fontSize: 16,
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
                 ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 20),
             ],
           ),
         ),
       ),
+    ],  // outer Column children
+    ),
+    ),  // Container
+    ),  // StatefulBuilder
     );
   }
 
@@ -2499,7 +2507,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           decoration: BoxDecoration(
                             color: selectedType == 'Borrowed' 
-                                ? const Color(0xFFEF4444) 
+                                ? FinansAppColors.expenseRed 
                                 : Colors.transparent,
                             borderRadius: BorderRadius.circular(12),
                           ),
@@ -2539,7 +2547,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           decoration: BoxDecoration(
                             color: selectedType == 'Lent' 
-                                ? const Color(0xFF10B981) 
+                                ? FinansAppColors.incomeGreen 
                                 : Colors.transparent,
                             borderRadius: BorderRadius.circular(12),
                           ),
@@ -2593,7 +2601,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
                 controller: amountController,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
-                  labelText: 'Tutar (₺)',
+                  labelText: 'Tutar (${CurrencyManager().symbol})',
                   prefixIcon: const Icon(Icons.currency_lira),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
@@ -2678,8 +2686,8 @@ class _AnaSayfaState extends State<AnaSayfa> {
                             SnackBar(
                               content: Text('${selectedType == 'Lent' ? 'Alacak' : 'Borç'} eklendi'),
                               backgroundColor: selectedType == 'Lent' 
-                                  ? const Color(0xFF10B981) 
-                                  : const Color(0xFFEF4444),
+                                  ? FinansAppColors.incomeGreen 
+                                  : FinansAppColors.expenseRed,
                               behavior: SnackBarBehavior.floating,
                             ),
                           );
@@ -2705,8 +2713,8 @@ class _AnaSayfaState extends State<AnaSayfa> {
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: selectedType == 'Lent' 
-                        ? const Color(0xFF10B981) 
-                        : const Color(0xFFEF4444),
+                        ? FinansAppColors.incomeGreen 
+                        : FinansAppColors.expenseRed,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     shape: RoundedRectangleBorder(
@@ -2736,7 +2744,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
     String? secilenKategori,
     int? secilenIconCode,
     Function(String, int) onKategoriSecildi,
-    MaterialColor tipRengi,
+    Color tipRengi,
   ) {
     return GridView.builder(
       padding: const EdgeInsets.all(12),
@@ -2758,10 +2766,10 @@ class _AnaSayfaState extends State<AnaSayfa> {
           onTap: () => onKategoriSecildi(kategoriAdi, iconCode),
           child: Container(
             decoration: BoxDecoration(
-              color: secili ? tipRengi[100] : Colors.grey[50],
-              borderRadius: BorderRadius.circular(16),
+              color: secili ? tipRengi.withOpacity(0.2) : FinansAppColors.backgroundGray,
+              borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: secili ? tipRengi[600]! : Colors.grey[300]!,
+                color: secili ? tipRengi : Colors.grey[300]!,
                 width: secili ? 2 : 1,
               ),
             ),
@@ -2769,24 +2777,24 @@ class _AnaSayfaState extends State<AnaSayfa> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Container(
-                  padding: const EdgeInsets.all(14),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: secili ? tipRengi[400] : Colors.white,
+                    color: secili ? tipRengi : Colors.white,
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
                     icon,
-                    color: secili ? Colors.white : Colors.grey[700],
-                    size: 32, // İkon boyutu artırıldı
+                    color: secili ? Colors.white : FinansAppColors.textGray,
+                    size: 28,
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 Text(
                   kategoriAdi,
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: 12,
                     fontWeight: secili ? FontWeight.w600 : FontWeight.w500,
-                    color: secili ? tipRengi[700] : Colors.grey[700],
+                    color: secili ? tipRengi : FinansAppColors.textGray,
                   ),
                   textAlign: TextAlign.center,
                   maxLines: 1,
@@ -2812,6 +2820,9 @@ class _AnaSayfaState extends State<AnaSayfa> {
         : (accounts.isNotEmpty ? accounts.first.id : null);
     final tutarController = TextEditingController(text: mevcutIslem.tutar.toString());
     final aciklamaController = TextEditingController(text: mevcutIslem.aciklama ?? '');
+    String selectedCurrencyCodeEdit = ExchangeRateService.isConvertible(mevcutIslem.currencyCode)
+        ? mevcutIslem.currencyCode
+        : 'TRY';
     final ImagePicker _imagePicker = ImagePicker();
 
     showModalBottomSheet(
@@ -2933,7 +2944,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
                   controller: tutarController,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
-                    labelText: 'Tutar (₺)',
+                    labelText: 'Tutar (${CurrencyManager().symbol})',
                     prefixIcon: const Icon(Icons.currency_lira),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
@@ -2941,6 +2952,25 @@ class _AnaSayfaState extends State<AnaSayfa> {
                     filled: true,
                     fillColor: Colors.grey[50],
                   ),
+                ),
+                const SizedBox(height: 12),
+                // Para birimi
+                DropdownButtonFormField<String>(
+                  value: selectedCurrencyCodeEdit,
+                  decoration: InputDecoration(
+                    labelText: 'Para birimi',
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    filled: true,
+                    fillColor: Colors.grey[50],
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'TRY', child: Text('₺ TRY')),
+                    DropdownMenuItem(value: 'USD', child: Text('\$ USD')),
+                    DropdownMenuItem(value: 'EUR', child: Text('€ EUR')),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setModalState(() => selectedCurrencyCodeEdit = value);
+                  },
                 ),
                 const SizedBox(height: 16),
 
@@ -3121,6 +3151,7 @@ class _AnaSayfaState extends State<AnaSayfa> {
                               isRecurring: isRecurring,
                               imagePath: selectedImagePath,
                               accountId: selectedAccountId ?? accounts.first.id,
+                              currencyCode: selectedCurrencyCodeEdit,
                             );
                           });
                           _verileriKaydet();
@@ -3185,22 +3216,24 @@ class IstatistiklerSayfasi extends StatelessWidget {
     required this.kategoriler,
   });
 
-  // Kategori bazında gider dağılımını hesapla
+  // Kategori bazında gider dağılımını hesapla (görüntüleme para biriminde)
   Map<String, double> _kategoriGiderleri() {
+    final rateService = ExchangeRateService();
     final Map<String, double> kategoriGiderleri = {};
     for (var islem in islemler) {
       if (islem.tip == 'gider') {
-        kategoriGiderleri[islem.kategori] = 
-            (kategoriGiderleri[islem.kategori] ?? 0) + islem.tutar;
+        final amount = rateService.toDisplayCurrency(islem.tutar, islem.currencyCode);
+        kategoriGiderleri[islem.kategori] = (kategoriGiderleri[islem.kategori] ?? 0) + amount;
       }
     }
     return kategoriGiderleri;
   }
 
   double _getToplamGider() {
+    final rateService = ExchangeRateService();
     return islemler
         .where((i) => i.tip == 'gider')
-        .fold(0.0, (sum, i) => sum + i.tutar);
+        .fold(0.0, (sum, i) => sum + rateService.toDisplayCurrency(i.tutar, i.currencyCode));
   }
 
   // Pasta grafiği renkleri
@@ -3288,7 +3321,7 @@ class IstatistiklerSayfasi extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Toplam Gider: ₺${toplamGider.toStringAsFixed(2)}',
+                    'Toplam Gider: ${CurrencyManager().format(toplamGider)}',
                     style: TextStyle(
                       fontSize: 16,
                       color: Colors.grey[600],
@@ -3430,7 +3463,7 @@ class IstatistiklerSayfasi extends StatelessWidget {
             const SizedBox(width: 16),
             // Tutar
             Text(
-              '₺${entry.value.toStringAsFixed(2)}',
+              CurrencyManager().format(entry.value),
               style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.bold,
@@ -3478,7 +3511,7 @@ class Account {
     int? iconCode,
     int? colorValue,
   }) : iconCode = iconCode ?? Icons.account_balance_wallet.codePoint,
-       colorValue = colorValue ?? const Color(0xFF10B981).value;
+       colorValue = colorValue ?? FinansAppColors.incomeGreen.value;
 
   IconData get iconData => IconData(iconCode, fontFamily: 'MaterialIcons');
   Color get color => Color(colorValue);
@@ -3503,7 +3536,7 @@ class Account {
       type: safeJson['type'] as String,
       balance: (safeJson['balance'] as num?)?.toDouble() ?? 0.0,
       iconCode: safeJson['iconCode'] as int? ?? Icons.account_balance_wallet.codePoint,
-      colorValue: safeJson['colorValue'] as int? ?? const Color(0xFF10B981).value,
+      colorValue: safeJson['colorValue'] as int? ?? FinansAppColors.incomeGreen.value,
     );
   }
 
@@ -3603,6 +3636,8 @@ class Islem {
   final bool isRecurring; // Tekrarlayan işlem mi?
   final String? imagePath; // Ekli resim yolu
   final String accountId; // Hangi hesaba ait
+  /// İşlemin para birimi: TRY, USD, EUR (TCMB kurlarıyla dönüşüm)
+  final String currencyCode;
 
   Islem({
     required this.kategori,
@@ -3614,6 +3649,7 @@ class Islem {
     this.isRecurring = false,
     this.imagePath,
     required this.accountId,
+    this.currencyCode = 'TRY',
   }) : iconCode = iconCode ?? Icons.category.codePoint; // Varsayılan ikon
 
   // JSON'a dönüştürme
@@ -3628,6 +3664,7 @@ class Islem {
       'isRecurring': isRecurring,
       'imagePath': imagePath,
       'accountId': accountId,
+      'currencyCode': currencyCode,
     };
   }
 
@@ -3643,6 +3680,7 @@ class Islem {
       isRecurring: json['isRecurring'] as bool? ?? false,
       imagePath: json['imagePath'] as String?,
       accountId: json['accountId'] as String? ?? '', // Backward compatibility
+      currencyCode: json['currencyCode'] as String? ?? 'TRY',
     );
   }
 
@@ -3820,8 +3858,9 @@ class TransactionSearchDelegate extends SearchDelegate<List<Islem>> {
 
   Widget _buildResultsList(BuildContext context, List<Islem> filtered) {
     final theme = Theme.of(context);
+    final rateService = ExchangeRateService();
     final totalAmount = filtered.fold(0.0, (sum, islem) => 
-      sum + (islem.tip == 'gelir' ? islem.tutar : -islem.tutar));
+      sum + (islem.tip == 'gelir' ? rateService.toDisplayCurrency(islem.tutar, islem.currencyCode) : -rateService.toDisplayCurrency(islem.tutar, islem.currencyCode)));
 
     if (filtered.isEmpty) {
       return Center(
@@ -3882,10 +3921,10 @@ class TransactionSearchDelegate extends SearchDelegate<List<Islem>> {
               ),
               const SizedBox(height: 6),
               Text(
-                '₺${totalAmount.toStringAsFixed(2)}',
+                CurrencyManager().format(totalAmount),
                 style: theme.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w600,
-                  color: totalAmount >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                  color: totalAmount >= 0 ? FinansAppColors.incomeGreen : FinansAppColors.expenseRed,
                 ),
               ),
               const SizedBox(height: 4),
@@ -3924,15 +3963,15 @@ class TransactionSearchDelegate extends SearchDelegate<List<Islem>> {
                     height: 40,
                     decoration: BoxDecoration(
                       color: islem.tip == 'gelir' 
-                          ? const Color(0xFF10B981).withOpacity(0.1)
-                          : const Color(0xFFEF4444).withOpacity(0.1),
+                          ? FinansAppColors.incomeGreen.withOpacity(0.1)
+                          : FinansAppColors.expenseRed.withOpacity(0.1),
                       shape: BoxShape.circle,
                     ),
                     child: Icon(
                       islem.iconData,
                       color: islem.tip == 'gelir' 
-                          ? const Color(0xFF10B981)
-                          : const Color(0xFFEF4444),
+                          ? FinansAppColors.incomeGreen
+                          : FinansAppColors.expenseRed,
                       size: 20,
                     ),
                   ),
@@ -3973,12 +4012,12 @@ class TransactionSearchDelegate extends SearchDelegate<List<Islem>> {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Text(
-                        '${islem.tip == 'gelir' ? '+' : '-'}₺${islem.tutar.toStringAsFixed(2)}',
+                        '${islem.tip == 'gelir' ? '+' : '-'}${CurrencyManager().format(ExchangeRateService().toDisplayCurrency(islem.tutar, islem.currencyCode))}',
                         style: theme.textTheme.bodyMedium?.copyWith(
                           fontWeight: FontWeight.w600,
                           color: islem.tip == 'gelir' 
-                              ? const Color(0xFF10B981)
-                              : const Color(0xFFEF4444),
+                              ? FinansAppColors.incomeGreen
+                              : FinansAppColors.expenseRed,
                         ),
                       ),
                       if (islem.imagePath != null)

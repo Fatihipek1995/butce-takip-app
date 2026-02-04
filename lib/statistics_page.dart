@@ -4,6 +4,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'dart:convert';
 import 'main.dart';
+import 'services/currency_service.dart';
+import 'services/exchange_rate_service.dart';
 
 class StatisticsPage extends StatefulWidget {
   const StatisticsPage({super.key});
@@ -17,22 +19,20 @@ class _StatisticsPageState extends State<StatisticsPage> {
   Map<String, CategoryData> _kategoriVerileri = {};
   late Box _budgetsBox;
 
-  // Sophisticated iOS-style chart colors
-  final List<Color> _chartColors = [
-    const Color(0xFF3B82F6), // Blue
-    const Color(0xFF8B5CF6), // Purple
-    const Color(0xFF06B6D4), // Cyan
-    const Color(0xFF10B981), // Green
-    const Color(0xFFF59E0B), // Amber
-    const Color(0xFFEF4444), // Red
-    const Color(0xFF6366F1), // Indigo
-    const Color(0xFFEC4899), // Pink
-    const Color(0xFF14B8A6), // Teal
-    const Color(0xFFF97316), // Orange
-    const Color(0xFF84CC16), // Lime
-    const Color(0xFF06B6D4), // Sky
-    const Color(0xFFA855F7), // Violet
-    const Color(0xFF64748B), // Slate
+  // Flat / minimalist chart colors (pastel, yellow-friendly)
+  static final List<Color> _chartColors = [
+    FinansAppColors.primary,
+    const Color(0xFFB3E5FC),
+    const Color(0xFFC8E6C9),
+    const Color(0xFFFFE0B2),
+    const Color(0xFFD1C4E9),
+    const Color(0xFFB2DFDB),
+    const Color(0xFFF8BBD9),
+    const Color(0xFFBBDEFB),
+    const Color(0xFFDCEDC8),
+    const Color(0xFFFFCCBC),
+    FinansAppColors.incomeGreen,
+    FinansAppColors.expenseRed,
   ];
 
   @override
@@ -71,19 +71,19 @@ class _StatisticsPageState extends State<StatisticsPage> {
 
   Map<String, CategoryData> _kategorilereGoreGrupla(List<Islem> islemler) {
     final Map<String, CategoryData> kategoriMap = {};
-    
+    final rateService = ExchangeRateService();
     for (var islem in islemler) {
+      final amount = rateService.toDisplayCurrency(islem.tutar, islem.currencyCode);
       if (kategoriMap.containsKey(islem.kategori)) {
-        kategoriMap[islem.kategori]!.toplam += islem.tutar;
+        kategoriMap[islem.kategori]!.toplam += amount;
       } else {
         kategoriMap[islem.kategori] = CategoryData(
           kategori: islem.kategori,
-          toplam: islem.tutar,
+          toplam: amount,
           iconData: islem.iconData,
         );
       }
     }
-    
     return kategoriMap;
   }
 
@@ -114,7 +114,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
         title: Text(
           '$kategori Bütçesi',
           style: Theme.of(context).textTheme.titleLarge?.copyWith(
-            color: Theme.of(context).colorScheme.onSurface,
+            color: FinansAppColors.textDark,
           ),
         ),
         content: Column(
@@ -122,10 +122,10 @@ class _StatisticsPageState extends State<StatisticsPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Mevcut Harcama: ₺${currentSpending.toStringAsFixed(2)}',
-              style: TextStyle(
+              'Mevcut Harcama: ${CurrencyManager().format(currentSpending)}',
+              style: const TextStyle(
                 fontSize: 14,
-                color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6),
+                color: FinansAppColors.textGray,
               ),
             ),
             const SizedBox(height: 16),
@@ -133,7 +133,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
               controller: limitController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
-                labelText: 'Aylık Limit (₺)',
+                labelText: 'Aylık Limit (${CurrencyManager().symbol})',
                 prefixIcon: const Icon(Icons.currency_lira),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
@@ -151,7 +151,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
             onPressed: () => Navigator.pop(context),
             child: Text(
               'İptal',
-              style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6)),
+              style: const TextStyle(color: FinansAppColors.textGray),
             ),
           ),
           TextButton(
@@ -163,9 +163,9 @@ class _StatisticsPageState extends State<StatisticsPage> {
                   Navigator.pop(context);
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('$kategori için bütçe limiti belirlendi: ₺${limit.toStringAsFixed(2)}'),
+                      content: Text('$kategori için bütçe limiti belirlendi: ${CurrencyManager().format(limit)}'),
                       behavior: SnackBarBehavior.floating,
-                      backgroundColor: Theme.of(context).colorScheme.primary,
+                      backgroundColor: FinansAppColors.primary,
                     ),
                   );
                 }
@@ -174,7 +174,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
                   const SnackBar(
                     content: Text('Lütfen geçerli bir tutar girin'),
                     behavior: SnackBarBehavior.floating,
-                    backgroundColor: Colors.orange,
+                    backgroundColor: FinansAppColors.expenseRed,
                   ),
                 );
               }
@@ -182,7 +182,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
             child: Text(
               'Kaydet',
               style: TextStyle(
-                color: Theme.of(context).colorScheme.primary,
+                color: FinansAppColors.primary,
                 fontWeight: FontWeight.bold,
               ),
             ),
@@ -192,15 +192,10 @@ class _StatisticsPageState extends State<StatisticsPage> {
     );
   }
 
-  // Progress bar rengini belirle
   Color _getProgressColor(double percentage) {
-    if (percentage < 50) {
-      return const Color(0xFF10B981); // Green
-    } else if (percentage < 80) {
-      return const Color(0xFFF59E0B); // Orange
-    } else {
-      return const Color(0xFFEF4444); // Red
-    }
+    if (percentage < 50) return FinansAppColors.incomeGreen;
+    if (percentage < 80) return FinansAppColors.primary;
+    return FinansAppColors.expenseRed;
   }
 
   List<PieChartSectionData> _buildPieChartSections() {
@@ -240,9 +235,12 @@ class _StatisticsPageState extends State<StatisticsPage> {
   @override
   Widget build(BuildContext context) {
     if (_yukleniyor) {
-      return const Scaffold(
+      return Scaffold(
+        backgroundColor: FinansAppColors.background,
         body: Center(
-          child: CircularProgressIndicator(),
+          child: CircularProgressIndicator(
+            color: FinansAppColors.primary,
+          ),
         ),
       );
     }
@@ -254,19 +252,19 @@ class _StatisticsPageState extends State<StatisticsPage> {
     final theme = Theme.of(context);
     
     return Scaffold(
-      backgroundColor: theme.scaffoldBackgroundColor,
+      backgroundColor: FinansAppColors.background,
       appBar: AppBar(
         title: Text(
           'Analiz',
           style: theme.textTheme.titleLarge?.copyWith(
             fontWeight: FontWeight.w600,
-            color: theme.colorScheme.onSurface,
+            color: FinansAppColors.textDark,
           ),
         ),
         centerTitle: true,
         elevation: 0,
-        backgroundColor: theme.colorScheme.surface,
-        iconTheme: IconThemeData(color: theme.colorScheme.onSurface),
+        backgroundColor: FinansAppColors.primary,
+        iconTheme: const IconThemeData(color: FinansAppColors.textDark),
       ),
       body: _kategoriVerileri.isEmpty
           ? Center(
@@ -276,20 +274,21 @@ class _StatisticsPageState extends State<StatisticsPage> {
                   Icon(
                     Icons.pie_chart_outline,
                     size: 100,
-                    color: theme.colorScheme.onSurface.withOpacity(0.3),
+                    color: FinansAppColors.textGray.withOpacity(0.5),
                   ),
                   const SizedBox(height: 24),
                   Text(
                     'Henüz gider bilgisi yok',
                     style: theme.textTheme.titleMedium?.copyWith(
-                      color: theme.colorScheme.onSurface,
+                      color: FinansAppColors.textDark,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                   const SizedBox(height: 8),
                   Text(
                     'Gider ekleyerek analizleri görebilirsiniz',
                     style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurface.withOpacity(0.6),
+                      color: FinansAppColors.textGray,
                     ),
                   ),
                 ],
@@ -297,14 +296,14 @@ class _StatisticsPageState extends State<StatisticsPage> {
             )
           : Column(
               children: [
-                // Top Section - Pie Chart (Max 35% of screen)
+                // Top Section - Pie Chart (flat, no shadow)
                 Container(
                   height: MediaQuery.of(context).size.height * 0.35,
                   padding: const EdgeInsets.all(20),
                   margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                   decoration: BoxDecoration(
-                    color: theme.colorScheme.surface,
-                    borderRadius: BorderRadius.circular(20),
+                    color: FinansAppColors.background,
+                    borderRadius: BorderRadius.circular(16),
                     border: Border.all(
                       color: Colors.grey[200]!,
                       width: 1,
@@ -316,15 +315,15 @@ class _StatisticsPageState extends State<StatisticsPage> {
                       Text(
                         'Gider Dağılımı',
                         style: theme.textTheme.titleLarge?.copyWith(
-                          color: theme.colorScheme.onSurface,
+                          color: FinansAppColors.textDark,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        '₺${toplamGider.toStringAsFixed(2)}',
+                        CurrencyManager().format(toplamGider),
                         style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.onSurface.withOpacity(0.6),
+                          color: FinansAppColors.textGray,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
@@ -357,8 +356,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
                       itemBuilder: (context, index) {
                         final kategoriData = sortedKategoriler[index];
                         final yuzde = (kategoriData.toplam / toplamGider * 100);
-                        final color = _chartColors[index % _chartColors.length];
-                        
                         final budgetLimit = _getBudgetLimit(kategoriData.kategori);
                         final spending = kategoriData.toplam;
                         final progressPercentage = budgetLimit != null && budgetLimit > 0
@@ -366,14 +363,20 @@ class _StatisticsPageState extends State<StatisticsPage> {
                             : 0.0;
                         final progressColor = _getProgressColor(progressPercentage);
 
+                        final pastelBg = FinansAppColors.pastelColors[index % FinansAppColors.pastelColors.length];
+                        final iconColor = pastelBg.computeLuminance() > 0.5
+                            ? FinansAppColors.textDark
+                            : Colors.white;
+
                         return Container(
-                          margin: const EdgeInsets.only(bottom: 8),
+                          margin: const EdgeInsets.only(bottom: 0),
                           decoration: BoxDecoration(
-                            color: theme.colorScheme.surface,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: Colors.grey[200]!,
-                              width: 1,
+                            color: FinansAppColors.background,
+                            border: Border(
+                              bottom: BorderSide(
+                                color: Colors.grey[200]!,
+                                width: 1,
+                              ),
                             ),
                           ),
                           child: Column(
@@ -381,19 +384,19 @@ class _StatisticsPageState extends State<StatisticsPage> {
                               ListTile(
                                 contentPadding: const EdgeInsets.symmetric(
                                   horizontal: 16,
-                                  vertical: 10,
+                                  vertical: 14,
                                 ),
                                 leading: Container(
-                                  width: 40,
-                                  height: 40,
+                                  width: 44,
+                                  height: 44,
                                   decoration: BoxDecoration(
-                                    color: color.withOpacity(0.1),
+                                    color: pastelBg,
                                     shape: BoxShape.circle,
                                   ),
                                   child: Icon(
                                     kategoriData.iconData,
-                                    color: color,
-                                    size: 20,
+                                    color: iconColor,
+                                    size: 22,
                                   ),
                                 ),
                                 title: Row(
@@ -401,16 +404,16 @@ class _StatisticsPageState extends State<StatisticsPage> {
                                     Expanded(
                                       child: Text(
                                         kategoriData.kategori,
-                                        style: theme.textTheme.bodyMedium?.copyWith(
-                                          fontWeight: FontWeight.w600,
-                                          color: theme.colorScheme.onSurface,
+                                        style: theme.textTheme.bodyLarge?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          color: FinansAppColors.textDark,
                                         ),
                                       ),
                                     ),
                                     Text(
                                       '%${yuzde.toStringAsFixed(1)}',
                                       style: theme.textTheme.bodySmall?.copyWith(
-                                        color: color,
+                                        color: FinansAppColors.textGray,
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
@@ -419,9 +422,9 @@ class _StatisticsPageState extends State<StatisticsPage> {
                                 subtitle: Padding(
                                   padding: const EdgeInsets.only(top: 4),
                                   child: Text(
-                                    '₺${kategoriData.toplam.toStringAsFixed(2)}',
+                                    CurrencyManager().format(kategoriData.toplam),
                                     style: theme.textTheme.bodySmall?.copyWith(
-                                      color: theme.colorScheme.onSurface.withOpacity(0.6),
+                                      color: FinansAppColors.textGray,
                                       fontWeight: FontWeight.w500,
                                     ),
                                   ),
@@ -429,8 +432,8 @@ class _StatisticsPageState extends State<StatisticsPage> {
                                 trailing: IconButton(
                                   icon: Icon(
                                     Icons.track_changes,
-                                    color: theme.colorScheme.primary,
-                                    size: 18,
+                                    color: FinansAppColors.primary,
+                                    size: 20,
                                   ),
                                   onPressed: () => _showBudgetDialog(
                                     kategoriData.kategori,
@@ -441,7 +444,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
                                   constraints: const BoxConstraints(),
                                 ),
                               ),
-                              // Progress Bar ve Bütçe Bilgisi
                               if (budgetLimit != null && budgetLimit > 0)
                                 Padding(
                                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -450,18 +452,16 @@ class _StatisticsPageState extends State<StatisticsPage> {
                                     children: [
                                       LinearProgressIndicator(
                                         value: progressPercentage / 100,
-                                        backgroundColor: theme.brightness == Brightness.dark 
-                                            ? theme.colorScheme.surface 
-                                            : theme.scaffoldBackgroundColor,
+                                        backgroundColor: FinansAppColors.backgroundGray,
                                         valueColor: AlwaysStoppedAnimation<Color>(progressColor),
                                         minHeight: 6,
                                         borderRadius: BorderRadius.circular(3),
                                       ),
                                       const SizedBox(height: 6),
                                       Text(
-                                        '₺${spending.toStringAsFixed(2)} / ₺${budgetLimit.toStringAsFixed(2)}',
+                                        '${CurrencyManager().format(spending)} / ${CurrencyManager().format(budgetLimit)}',
                                         style: theme.textTheme.bodySmall?.copyWith(
-                                          color: theme.colorScheme.onSurface.withOpacity(0.5),
+                                          color: FinansAppColors.textGray,
                                           fontWeight: FontWeight.w500,
                                         ),
                                       ),

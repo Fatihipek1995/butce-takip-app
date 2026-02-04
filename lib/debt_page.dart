@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:intl/intl.dart';
 import 'main.dart';
+import 'services/currency_service.dart';
 
 class DebtPage extends StatefulWidget {
   const DebtPage({super.key});
@@ -87,7 +88,7 @@ class _DebtPageState extends State<DebtPage> with SingleTickerProviderStateMixin
                     SnackBar(
                       content: Text('${debt.type == 'Lent' ? 'Alacak' : 'Borç'} ödendi olarak işaretlendi'),
                       behavior: SnackBarBehavior.floating,
-                      backgroundColor: Theme.of(context).colorScheme.primary,
+                      backgroundColor: FinansAppColors.primary,
                     ),
                   );
   }
@@ -95,17 +96,16 @@ class _DebtPageState extends State<DebtPage> with SingleTickerProviderStateMixin
   @override
   Widget build(BuildContext context) {
     if (_yukleniyor) {
-      return const Scaffold(
+      return Scaffold(
+        backgroundColor: FinansAppColors.background,
         body: Center(
-          child: CircularProgressIndicator(),
+          child: CircularProgressIndicator(color: FinansAppColors.primary),
         ),
       );
     }
 
-    final theme = Theme.of(context);
-    
     return Scaffold(
-      backgroundColor: theme.scaffoldBackgroundColor,
+      backgroundColor: FinansAppColors.background,
       appBar: AppBar(
         title: Text(
           'Borç Defteri',
@@ -113,35 +113,30 @@ class _DebtPageState extends State<DebtPage> with SingleTickerProviderStateMixin
             fontWeight: FontWeight.bold,
             fontSize: 20,
             letterSpacing: -0.3,
-            color: theme.colorScheme.onSurface,
+            color: FinansAppColors.textDark,
           ),
         ),
         centerTitle: true,
         elevation: 0,
-        backgroundColor: theme.colorScheme.surface,
-        iconTheme: IconThemeData(color: theme.colorScheme.onSurface),
+        backgroundColor: FinansAppColors.primary,
+        iconTheme: const IconThemeData(color: FinansAppColors.textDark),
         bottom: TabBar(
           controller: _tabController,
-          labelColor: theme.colorScheme.primary,
-          unselectedLabelColor: theme.colorScheme.onSurface.withOpacity(0.6),
-          indicatorColor: theme.colorScheme.primary,
+          labelColor: FinansAppColors.textDark,
+          unselectedLabelColor: FinansAppColors.textDark.withOpacity(0.6),
+          indicatorColor: FinansAppColors.textDark,
+          indicatorWeight: 3,
           tabs: const [
-            Tab(
-              icon: Icon(Icons.trending_up),
-              text: 'Alacaklarım',
-            ),
-            Tab(
-              icon: Icon(Icons.trending_down),
-              text: 'Borçlarım',
-            ),
+            Tab(icon: Icon(Icons.trending_up), text: 'Alacaklarım'),
+            Tab(icon: Icon(Icons.trending_down), text: 'Borçlarım'),
           ],
         ),
       ),
       body: TabBarView(
         controller: _tabController,
         children: [
-          _buildDebtList(_alacaklar, const Color(0xFF10B981)),
-          _buildDebtList(_borclar, const Color(0xFFEF4444)),
+          _buildDebtList(_alacaklar, FinansAppColors.incomeGreen),
+          _buildDebtList(_borclar, FinansAppColors.expenseRed),
         ],
       ),
     );
@@ -156,7 +151,7 @@ class _DebtPageState extends State<DebtPage> with SingleTickerProviderStateMixin
             Icon(
               Icons.account_balance_wallet_outlined,
               size: 80,
-              color: Theme.of(context).colorScheme.onSurface.withOpacity(0.3),
+              color: FinansAppColors.textGray.withOpacity(0.5),
             ),
             const SizedBox(height: 20),
             Text(
@@ -164,7 +159,7 @@ class _DebtPageState extends State<DebtPage> with SingleTickerProviderStateMixin
               style: TextStyle(
                 fontSize: 20,
                 fontWeight: FontWeight.w600,
-                color: Theme.of(context).colorScheme.onSurface,
+                color: FinansAppColors.textDark,
                 letterSpacing: -0.3,
               ),
             ),
@@ -173,7 +168,7 @@ class _DebtPageState extends State<DebtPage> with SingleTickerProviderStateMixin
               'Yeni kayıt eklemek için + butonuna tıklayın',
               style: TextStyle(
                 fontSize: 15,
-                color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6),
+                color: FinansAppColors.textGray,
               ),
             ),
           ],
@@ -182,112 +177,113 @@ class _DebtPageState extends State<DebtPage> with SingleTickerProviderStateMixin
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       itemCount: debts.length,
       itemBuilder: (context, index) {
         final debt = debts[index];
         final isOverdue = debt.dueDate.isBefore(DateTime.now()) && !debt.isPaid;
+        final pastelBg = color.withOpacity(0.2);
+        final iconColor = color;
 
-        final theme = Theme.of(context);
-        
         return Container(
-          margin: const EdgeInsets.only(bottom: 12),
+          margin: const EdgeInsets.only(bottom: 0),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           decoration: BoxDecoration(
-            color: theme.colorScheme.surface,
-            borderRadius: BorderRadius.circular(16),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(theme.brightness == Brightness.dark ? 0.3 : 0.06),
-                blurRadius: 10,
-                offset: const Offset(0, 2),
+            color: FinansAppColors.background,
+            border: Border(
+              bottom: BorderSide(
+                color: Colors.grey[200]!,
+                width: 1,
               ),
-            ],
+            ),
           ),
-          child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-            leading: Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(
-                color: color.withOpacity(0.1),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                debt.type == 'Lent' ? Icons.arrow_upward : Icons.arrow_downward,
-                color: color,
-                size: 24,
-              ),
-            ),
-            title: Text(
-              debt.personName,
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w600,
-                color: theme.colorScheme.onSurface,
-                letterSpacing: -0.3,
-              ),
-            ),
-            subtitle: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const SizedBox(height: 4),
-                Text(
-                  'Vade: ${DateFormat('d MMMM yyyy', 'tr_TR').format(debt.dueDate)}',
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: isOverdue ? const Color(0xFFEF4444) : theme.colorScheme.onSurface.withOpacity(0.6),
-                    fontWeight: isOverdue ? FontWeight.w600 : FontWeight.normal,
-                  ),
+          child: Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: pastelBg,
+                  shape: BoxShape.circle,
                 ),
-                if (isOverdue)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      'Vadesi geçmiş!',
+                child: Icon(
+                  debt.type == 'Lent' ? Icons.arrow_upward : Icons.arrow_downward,
+                  color: iconColor,
+                  size: 24,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      debt.personName,
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: FinansAppColors.textDark,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Vade: ${DateFormat('d MMMM yyyy', 'tr_TR').format(debt.dueDate)}',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: isOverdue ? FinansAppColors.expenseRed : FinansAppColors.textGray,
+                        fontWeight: isOverdue ? FontWeight.w600 : FontWeight.normal,
+                      ),
+                    ),
+                    if (isOverdue) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'Vadesi geçmiş!',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: FinansAppColors.expenseRed,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    CurrencyManager().format(debt.amount),
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: color,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: () => _markAsPaid(debt),
+                    style: TextButton.styleFrom(
+                      foregroundColor: FinansAppColors.primary,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      minimumSize: const Size(0, 32),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    child: const Text(
+                      'Ödendi',
                       style: TextStyle(
                         fontSize: 12,
-                        color: const Color(0xFFEF4444),
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
-              ],
-            ),
-            trailing: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  '₺${debt.amount.toStringAsFixed(2)}',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: color,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                ElevatedButton(
-                  onPressed: () => _markAsPaid(debt),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: color,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    minimumSize: const Size(0, 32),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                  child: const Text(
-                    'Ödendi',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+                ],
+              ),
+            ],
           ),
         );
       },
