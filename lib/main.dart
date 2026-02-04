@@ -1848,14 +1848,16 @@ class _AnaSayfaState extends State<AnaSayfa> {
                   }
                   
                   return Column(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      // Hesap ve Tutar yan yana (Kompakt)
+                      // Hesap ve Tutar yan yana (taşma olmaması için Expanded)
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
-                            flex: 2,
                             child: DropdownButtonFormField<String>(
                               value: safeSelectedAccountId,
+                              isExpanded: true,
                               decoration: InputDecoration(
                                 labelText: 'Hesap *',
                                 isDense: true,
@@ -1872,10 +1874,18 @@ class _AnaSayfaState extends State<AnaSayfa> {
                                 return DropdownMenuItem<String>(
                                   value: account.id,
                                   child: Row(
+                                    mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Icon(account.iconData, color: account.color, size: 18),
-                                      const SizedBox(width: 8),
-                                      Text(account.name, style: const TextStyle(fontSize: 14)),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          account.name,
+                                          style: const TextStyle(fontSize: 14),
+                                          overflow: TextOverflow.ellipsis,
+                                          maxLines: 1,
+                                        ),
+                                      ),
                                     ],
                                   ),
                                 );
@@ -1887,9 +1897,8 @@ class _AnaSayfaState extends State<AnaSayfa> {
                               },
                             ),
                           ),
-                          const SizedBox(width: 12),
+                          const SizedBox(width: 10),
                           Expanded(
-                            flex: 2,
                             child: TextField(
                               controller: tutarController,
                               keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -1914,15 +1923,23 @@ class _AnaSayfaState extends State<AnaSayfa> {
                       Row(
                         children: [
                           Icon(Icons.attach_money, size: 20, color: FinansAppColors.textGray),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              'Para birimi:',
+                              style: TextStyle(fontSize: 14, color: FinansAppColors.textGray),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                           const SizedBox(width: 8),
-                          Text('Para birimi:', style: TextStyle(fontSize: 14, color: FinansAppColors.textGray)),
-                          const SizedBox(width: 12),
                           Expanded(
+                            flex: 2,
                             child: DropdownButtonFormField<String>(
                               value: selectedCurrencyCode,
+                              isExpanded: true,
                               decoration: InputDecoration(
                                 isDense: true,
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                                 border: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(12),
                                   borderSide: BorderSide(color: Colors.grey[300]!),
