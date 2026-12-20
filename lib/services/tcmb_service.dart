@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart';
 
-/// Result of fetching TCMB exchange rates.
+/// TCMB kur çekme sonucu
 class TCMBRatesResult {
   final double? usdForexSelling;
   final double? eurForexSelling;
@@ -17,10 +17,11 @@ class TCMBRatesResult {
     this.errorMessage,
   });
 
-  bool get isSuccess => errorMessage == null && (usdForexSelling != null || eurForexSelling != null);
+  bool get isSuccess =>
+      errorMessage == null && (usdForexSelling != null || eurForexSelling != null);
 }
 
-/// Fetches official TCMB (Central Bank of Turkey) daily exchange rates from the public XML feed.
+/// TCMB resmi günlük döviz kurlarını çeker.
 /// Endpoint: https://www.tcmb.gov.tr/kurlar/today.xml
 Future<TCMBRatesResult> fetchTCMBRates() async {
   const url = 'https://www.tcmb.gov.tr/kurlar/today.xml';
@@ -36,7 +37,6 @@ Future<TCMBRatesResult> fetchTCMBRates() async {
       );
     }
 
-    // TCMB may return UTF-8 or ISO-8859-9. Try UTF-8 first, then fallback to Latin-9.
     String body;
     try {
       body = utf8.decode(response.bodyBytes);
@@ -45,12 +45,15 @@ Future<TCMBRatesResult> fetchTCMBRates() async {
         response.bodyBytes.map((b) => b < 128 ? b : latin9ToUtf8(b)),
       );
     }
-    return _parseTCMBXml(body);
+    return parseTCMBXml(body);
   } on http.ClientException catch (_) {
     return const TCMBRatesResult(errorMessage: 'Bağlantı yok');
   } on Exception catch (e) {
+    final msg = e.toString();
     return TCMBRatesResult(
-      errorMessage: e.toString().contains('SocketException') || e.toString().contains('Connection')
+      errorMessage: msg.contains('SocketException') ||
+              msg.contains('Connection') ||
+              msg.contains('TimeoutException')
           ? 'Bağlantı yok'
           : 'Yüklenemedi',
     );
@@ -58,7 +61,6 @@ Future<TCMBRatesResult> fetchTCMBRates() async {
 }
 
 int latin9ToUtf8(int code) {
-  // Latin-9 (ISO-8859-15) to Unicode for common Turkish chars
   if (code >= 0 && code <= 0x7F) return code;
   const Map<int, int> latin9 = {
     0xA0: 0x00A0, 0xA4: 0x20AC, 0xA6: 0x0160, 0xA8: 0x0161,
@@ -84,21 +86,19 @@ int latin9ToUtf8(int code) {
   return latin9[code] ?? code;
 }
 
-/// Parses TCMB XML string. Expects root Tarih_Date and Currency elements with Kod="USD" / "EUR".
-TCMBRatesResult _parseTCMBXml(String xmlString) {
+/// TCMB XML içeriğini ayrıştırır (unit test için dışa açık)
+TCMBRatesResult parseTCMBXml(String xmlString) {
   try {
     final document = XmlDocument.parse(xmlString);
     final root = document.rootElement;
-
-    // Tarih_Date has Tarih="DD.MM.YYYY"
-    String? dateText = root.getAttribute('Tarih');
+    final dateText = root.getAttribute('Tarih');
 
     double? usd;
     double? eur;
 
     for (final element in root.findElements('Currency')) {
-      // TCMB uses "Kod" (e.g. "USD", "EUR"); support "CurrencyCode" if present
-      final code = element.getAttribute('Kod') ?? element.getAttribute('CurrencyCode');
+      final code =
+          element.getAttribute('Kod') ?? element.getAttribute('CurrencyCode');
       if (code == null) continue;
 
       if (code == 'USD') {
@@ -132,13 +132,4 @@ double? _parseForexSelling(XmlElement currencyElement) {
   if (forexSelling == null) return null;
   final text = forexSelling.innerText.trim().replaceAll(',', '.');
   return double.tryParse(text);
-}
-
-// Simple UTF-8 decoder fallback for Dart (avoid importing dart:convert if we want to keep minimal)
-class Utf8Decoder {
-  final String replacementCharacter;
-  const Utf8Decoder({this.replacementCharacter = '?'});
-  String convert(List<int> bytes) {
-    return String.fromCharCodes(bytes);
-  }
 }

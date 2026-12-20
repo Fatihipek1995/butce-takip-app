@@ -4,7 +4,7 @@
 
 - **Android Application ID:** `com.fatihipek.cuzdan`
 - **iOS Bundle Identifier:** `com.fatihipek.cuzdan`
-- **Versiyon:** `1.0.0+1` (pubspec.yaml)
+- **Versiyon:** `1.1.0+4` (pubspec.yaml)
 
 ---
 

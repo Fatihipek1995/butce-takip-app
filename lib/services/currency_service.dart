@@ -1,16 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:intl/intl.dart';
+
+import 'security_service.dart';
 
 /// Desteklenen para birimi modeli
 class CurrencyInfo {
   final String code;
   final String name;
   final String symbol;
+  final String locale;
 
   const CurrencyInfo({
     required this.code,
     required this.name,
     required this.symbol,
+    required this.locale,
   });
 }
 
@@ -22,53 +27,68 @@ class CurrencyManager extends ChangeNotifier {
 
   static const String _settingsKey = 'selectedCurrencyCode';
 
-  /// Desteklenen para birimleri listesi
+  /// TCMB kurlarıyla dönüşümü desteklenen para birimleri
   static const List<CurrencyInfo> supportedCurrencies = [
-    CurrencyInfo(code: 'TRY', name: 'Türk Lirası', symbol: '₺'),
-    CurrencyInfo(code: 'USD', name: 'US Dolar', symbol: '\$'),
-    CurrencyInfo(code: 'EUR', name: 'Euro', symbol: '€'),
-    CurrencyInfo(code: 'GBP', name: 'İngiliz Sterlini', symbol: '£'),
-    CurrencyInfo(code: 'CHF', name: 'İsviçre Frangı', symbol: 'CHF'),
-    CurrencyInfo(code: 'JPY', name: 'Japon Yeni', symbol: '¥'),
+    CurrencyInfo(code: 'TRY', name: 'Türk Lirası', symbol: '₺', locale: 'tr_TR'),
+    CurrencyInfo(code: 'USD', name: 'US Dolar', symbol: '\$', locale: 'en_US'),
+    CurrencyInfo(code: 'EUR', name: 'Euro', symbol: '€', locale: 'de_DE'),
   ];
 
-  late Box _settingsBox;
+  Box? _settingsBox;
   String _selectedCurrencyCode = 'TRY';
 
-  CurrencyInfo get selectedCurrency {
+  CurrencyInfo get selectedCurrency => infoForCode(_selectedCurrencyCode);
+
+  static CurrencyInfo infoForCode(String code) {
+    final normalized = code.toUpperCase();
     return supportedCurrencies.firstWhere(
-      (c) => c.code == _selectedCurrencyCode,
+      (c) => c.code == normalized,
       orElse: () => supportedCurrencies.first,
     );
   }
 
   String get currencySymbol => selectedCurrency.symbol;
   String get currencyCode => selectedCurrency.code;
+  String get symbol => selectedCurrency.symbol;
 
-  /// Hive settings kutusu açıldıktan sonra çağrılmalı
   Future<void> init() async {
     _settingsBox = Hive.box('settings');
-    _selectedCurrencyCode = _settingsBox.get(_settingsKey, defaultValue: 'TRY') as String;
+    _selectedCurrencyCode =
+        _settingsBox?.get(_settingsKey, defaultValue: 'TRY') as String? ?? 'TRY';
     if (!supportedCurrencies.any((c) => c.code == _selectedCurrencyCode)) {
       _selectedCurrencyCode = 'TRY';
+      await _settingsBox?.put(_settingsKey, 'TRY');
     }
     notifyListeners();
   }
 
   Future<void> setCurrency(String code) async {
-    if (!supportedCurrencies.any((c) => c.code == code)) return;
-    _selectedCurrencyCode = code;
-    await _settingsBox.put(_settingsKey, code);
+    final upper = code.toUpperCase();
+    if (!supportedCurrencies.any((c) => c.code == upper)) return;
+    _selectedCurrencyCode = upper;
+    await _settingsBox?.put(_settingsKey, upper);
     notifyListeners();
   }
 
-  /// Tutarı seçili para birimi sembolü ile formatlar (örn: "₺1.234,56" veya "$1,234.56")
-  String format(double amount) {
-    final sym = selectedCurrency.symbol;
-    final formatted = amount.toStringAsFixed(2).replaceAll('.', ',');
-    return '$sym$formatted';
-  }
+  /// Tutarı seçili para birimi sembolü ile formatlar (Gizlilik modunda maskeler)
+  String format(double amount, {bool respectPrivacy = true}) =>
+      formatWithCode(amount, _selectedCurrencyCode, respectPrivacy: respectPrivacy);
 
-  /// Sadece sembol döndürür (label'lar için kullanılabilir)
-  String get symbol => selectedCurrency.symbol;
+  /// Tutarı belirtilen para birimi sembolü ile formatlar
+  String formatWithCode(
+    double amount,
+    String code, {
+    bool respectPrivacy = true,
+  }) {
+    final info = infoForCode(code);
+    if (respectPrivacy && SecurityManager().isPrivacyMode) {
+      return '${info.symbol}••••';
+    }
+    final formatter = NumberFormat.currency(
+      locale: info.locale,
+      symbol: info.symbol,
+      decimalDigits: 2,
+    );
+    return formatter.format(amount);
+  }
 }
